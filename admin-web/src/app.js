@@ -1,7 +1,7 @@
 import { adminApi } from './api.js'
 import { config, environmentLabel } from './config.js'
 import { clearSession, readSession, saveSession } from './session.js'
-import { dateTime, escapeHtml, money, sizeSummary, statusPill } from './format.js'
+import { dateTime, escapeHtml, money, orderInfoSummary, sizeSummary, statusPill } from './format.js'
 import { campusLabel, effectiveCampus, isBoss, selectCampus, CAMPUSES } from './campus.js'
 
 const viewMeta = {
@@ -300,7 +300,7 @@ async function renderOverview() {
     </article>
     <section class="content-grid">
       <article class="panel"><div class="panel-header"><h4>最近订单</h4><span>按创建时间排序</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>订单</th><th>送达地址</th><th>骑手</th><th>金额</th><th>状态</th><th>操作</th></tr></thead><tbody>
-      ${(data.recentOrders||[]).map(item=>`<tr><td><span class="cell-main">${escapeHtml(item.id)}</span><span class="cell-sub">${escapeHtml(item.contactName)} · ${dateTime(item.createdAtMs)}</span></td><td>${escapeHtml(item.building+item.room)}<span class="cell-sub">${sizeSummary(item)}</span></td><td>${escapeHtml(item.riderName||'待接单')}</td><td class="price-cell">¥${money(item.paidAmount)}</td><td>${statusPill(item.status,item.statusText)}${refundLine(item)}</td><td>-</td></tr>`).join('')||emptyRow(6)}
+      ${(data.recentOrders||[]).map(item=>`<tr><td><span class="cell-main">${escapeHtml(item.id)}</span><span class="cell-sub">${escapeHtml(item.contactName)} · ${dateTime(item.createdAtMs)}</span></td><td>${escapeHtml(item.building+item.room)}<span class="cell-sub">${item.orderType==='food'?escapeHtml(orderInfoSummary(item)):sizeSummary(item)}</span></td><td>${escapeHtml(item.riderName||'待接单')}</td><td class="price-cell">¥${money(item.paidAmount)}</td><td>${statusPill(item.status,item.statusText)}${refundLine(item)}</td><td>-</td></tr>`).join('')||emptyRow(6)}
       </tbody></table></div></article>
       <article class="panel"><div class="panel-header"><h4>待办事项</h4><span>需要管理员处理</span></div><div class="panel-body quick-list">
         <div class="quick-item"><div><strong>骑手申请</strong><span>审核姓名、学号和手机号</span></div><strong>${stats.pendingRiders||0}</strong></div>
@@ -463,18 +463,29 @@ async function submitLedgerEntry(event) {
   }
 }
 
+function orderInfoCell(item) {
+  if (item && item.orderType === 'food') {
+    const food = item.food || {}
+    const extras = []
+    if (food.pickupCode) extras.push(`取餐码 ${food.pickupCode}`)
+    if (food.merchantName) extras.push(food.merchantName)
+    return `<td><span class="cell-main">${escapeHtml(item.id)}</span><span class="status-pill orange">外卖</span><span class="cell-sub">${escapeHtml(orderInfoSummary(item))}</span>${extras.length ? `<span class="cell-sub">${escapeHtml(extras.join(' · '))}</span>` : ''}</td>`
+  }
+  return `<td><span class="cell-main">${escapeHtml(item.id)}</span><span class="cell-sub">${escapeHtml(orderInfoSummary(item))}</span>${item.pickupScopeText ? `<span class="status-pill ${item.pickupScope==='mixed'?'orange':(item.pickupScope==='off_campus'?'red':'green')}">${escapeHtml(item.pickupScopeText)}</span>` : ''}</td>`
+}
+
 async function renderOrders(filters={}) {
   const data = await adminApi.orders({ page:1, pageSize:50, ...filters }, currentCampus())
   const allowAttachments = canViewOrderAttachments()
   elements.pageContent.innerHTML = `
     ${pageHeading('订单管理','支持订单号、用户姓名/手机号、骑手昵称/姓名备注/手机号及地址搜索。','<button class="secondary-button" data-action="refresh">刷新</button>')}
     <article class="panel"><div class="panel-body">
-      <form id="orderFilter" class="toolbar"><label>搜索<input name="keyword" value="${escapeHtml(filters.keyword||'')}" placeholder="订单号 / 姓名备注 / 姓名 / 手机号"></label><label>订单状态<select name="status"><option value="">全部状态</option>${[['unpaid','待支付'],['waiting','待接单'],['accepted','已接单'],['picked','已取件'],['delivering','配送中'],['delivered','待确认'],['completed','已完成'],['cancelled','已取消'],['disputed','售后中']].map(([value,label])=>`<option value="${value}" ${filters.status===value?'selected':''}>${label}</option>`).join('')}</select></label><button class="primary-button" type="submit">查询</button><button class="ghost-button" type="button" data-action="reset-orders">重置</button></form>
+      <form id="orderFilter" class="toolbar"><label>搜索<input name="keyword" value="${escapeHtml(filters.keyword||'')}" placeholder="订单号 / 姓名备注 / 姓名 / 手机号"></label><label>订单状态<select name="status"><option value="">全部状态</option>${[['unpaid','待支付'],['waiting','待接单'],['accepted','已接单'],['picked','已取件'],['delivering','配送中'],['delivered','待确认'],['completed','已完成'],['cancelled','已取消'],['disputed','售后中']].map(([value,label])=>`<option value="${value}" ${filters.status===value?'selected':''}>${label}</option>`).join('')}</select></label><label>订单类型<select name="orderType"><option value="">全部类型</option><option value="express" ${filters.orderType==='express'?'selected':''}>快递代拿</option><option value="food" ${filters.orderType==='food'?'selected':''}>外卖代取</option></select></label><button class="primary-button" type="submit">查询</button><button class="ghost-button" type="button" data-action="reset-orders">重置</button></form>
     </div><div class="table-wrap"><table class="data-table"><thead><tr><th>订单信息</th><th>用户</th><th>送货地址</th><th>骑手</th><th>价格</th><th>创建时间</th><th>最晚交付</th><th>状态</th><th>操作</th></tr></thead><tbody>
-    ${(data.items||[]).map(item=>`<tr><td><span class="cell-main">${escapeHtml(item.id)}</span><span class="cell-sub">${sizeSummary(item)} · ${escapeHtml(item.urgencyText||item.urgency)}</span>${item.pickupScopeText?`<span class="status-pill ${item.pickupScope==='mixed'?'orange':(item.pickupScope==='off_campus'?'red':'green')}">${escapeHtml(item.pickupScopeText)}</span>`:''}</td><td>${escapeHtml(item.contactName)}<span class="cell-sub">${escapeHtml(item.phone)}</span></td><td class="price-cell stacked"><span class="cell-sub">${escapeHtml(item.building+item.room)}${item.buildingGenderText?` <span class="status-pill ${item.buildingGender==='female'?'red':item.buildingGender==='mixed'?'orange':''}">${escapeHtml(item.buildingGenderText)}</span>`:''}</span><span class="cell-sub">${item.noUpstairs?'不送上楼':'送上楼'}</span></td><td class="price-cell stacked"><span class="cell-sub">${escapeHtml(item.riderName||'待接单')}</span><span class="cell-sub">${escapeHtml(item.riderPhone||'—')}</span></td><td class="price-cell stacked"><span class="cell-sub">实付 ¥${money(item.paidAmount)}</span><span class="cell-sub">原价 ¥${money(item.originalPrice)}</span><span class="cell-sub">骑手佣金 ¥${money(item.riderIncome)}</span></td><td>${dateTime(item.createdAtMs)}</td><td>${item.deadlineAtMs?dateTime(item.deadlineAtMs):(item.urgency==='soon'?'下单后 4 小时':item.urgency==='urgent'?'下单后 1 小时':'—')}</td><td>${statusPill(item.status,item.statusText)}${refundLine(item)}</td><td><div class="table-actions">${item.withholdRiderIncome?`<span class="status-pill orange">未划给骑手</span>`:(item.riderPayoutPending?`<button class="danger-button" data-action="withhold-rider-income" data-id="${escapeHtml(item.id)}" data-rider="${escapeHtml(item.riderName||'')}">不划给骑手</button>`:'')}${Number(item.attachmentCount)>0?(allowAttachments?`<button class="secondary-button" data-action="view-order-attachments" data-id="${escapeHtml(item.id)}">查看凭证（${Number(item.attachmentCount)}）</button>`:'受限'):''}${!['completed','cancelled'].includes(item.status)?`<button class="danger-button" data-action="cancel-order" data-id="${escapeHtml(item.id)}" data-paid="${Number(item.paidAmount)||0}">取消订单</button>`:''}</div></td></tr>`).join('')||emptyRow(9)}
+    ${(data.items||[]).map(item=>`<tr>${orderInfoCell(item)}<td>${escapeHtml(item.contactName)}<span class="cell-sub">${escapeHtml(item.phone)}</span></td><td class="price-cell stacked"><span class="cell-sub">${escapeHtml(item.building+item.room)}${item.buildingGenderText?` <span class="status-pill ${item.buildingGender==='female'?'red':item.buildingGender==='mixed'?'orange':''}">${escapeHtml(item.buildingGenderText)}</span>`:''}</span><span class="cell-sub">${item.noUpstairs?'不送上楼':'送上楼'}</span></td><td class="price-cell stacked"><span class="cell-sub">${escapeHtml(item.riderName||'待接单')}</span><span class="cell-sub">${escapeHtml(item.riderPhone||'—')}</span></td><td class="price-cell stacked"><span class="cell-sub">实付 ¥${money(item.paidAmount)}</span><span class="cell-sub">原价 ¥${money(item.originalPrice)}</span><span class="cell-sub">骑手佣金 ¥${money(item.riderIncome)}</span></td><td>${dateTime(item.createdAtMs)}</td><td>${item.deadlineAtMs?dateTime(item.deadlineAtMs):(item.urgency==='soon'?'下单后 4 小时':item.urgency==='urgent'?'下单后 1 小时':'—')}</td><td>${statusPill(item.status,item.statusText)}${refundLine(item)}</td><td><div class="table-actions">${item.withholdRiderIncome?`<span class="status-pill orange">未划给骑手</span>`:(item.riderPayoutPending?`<button class="danger-button" data-action="withhold-rider-income" data-id="${escapeHtml(item.id)}" data-rider="${escapeHtml(item.riderName||'')}">不划给骑手</button>`:'')}${Number(item.attachmentCount)>0?(allowAttachments?`<button class="secondary-button" data-action="view-order-attachments" data-id="${escapeHtml(item.id)}">查看凭证（${Number(item.attachmentCount)}）</button>`:'受限'):''}${!['completed','cancelled'].includes(item.status)?`<button class="danger-button" data-action="cancel-order" data-id="${escapeHtml(item.id)}" data-paid="${Number(item.paidAmount)||0}">取消订单</button>`:''}</div></td></tr>`).join('')||emptyRow(9)}
     </tbody></table></div></article>`
   document.querySelector('#orderFilter')?.addEventListener('submit', event => {
-    event.preventDefault();const form=new FormData(event.currentTarget);const statusValue=String(form.get('status')||'');renderViewWith(()=>renderOrders({keyword:String(form.get('keyword')||'').trim(),status:statusValue}))
+    event.preventDefault();const form=new FormData(event.currentTarget);const statusValue=String(form.get('status')||'');const orderTypeValue=String(form.get('orderType')||'');renderViewWith(()=>renderOrders({keyword:String(form.get('keyword')||'').trim(),status:statusValue,orderType:orderTypeValue}))
   })
 }
 

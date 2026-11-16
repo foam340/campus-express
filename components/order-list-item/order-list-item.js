@@ -29,6 +29,21 @@ function statusType(order) {
   return STATUS_TYPE[(order && order.status) || ''] || 'running'
 }
 
+// 外卖单卡片文案：标签取餐点名（您宿舍楼下），明细取实际取餐位置并带楼栋上下文（教师公寓A/B座）。
+function foodPickupTag(order) {
+  const food = (order && order.food) || {}
+  return food.pickupPointLabel || ''
+}
+
+function foodMeta(order) {
+  const food = (order && order.food) || {}
+  let pickup = food.pickupLocation || food.pickupPointLabel || ''
+  if (pickup === '您宿舍楼下' && order && order.building) pickup = `${pickup}（${order.building}）`
+  const parts = [`取餐 ${pickup || '—'}`]
+  if (food.merchantName) parts.push(food.merchantName)
+  return parts.join(' · ')
+}
+
 Component({
   properties: {
     order: { type: Object, value: {} },
@@ -39,10 +54,22 @@ Component({
   },
   data: {
     sizeSummary: '',
-    statusType: 'running'
+    statusType: 'running',
+    isFood: false,
+    foodPickupTag: '',
+    foodMeta: ''
   },
   observers: {
-    order(order) { this.setData({ sizeSummary: summarizeSize(order), statusType: statusType(order) }) }
+    order(order) {
+      const isFood = Boolean(order && order.orderType === 'food')
+      this.setData({
+        sizeSummary: summarizeSize(order),
+        statusType: statusType(order),
+        isFood,
+        foodPickupTag: isFood ? foodPickupTag(order) : '',
+        foodMeta: isFood ? foodMeta(order) : ''
+      })
+    }
   },
   methods: {
     handleOpen() { this.triggerEvent('open', { id: this.data.order.id }) },

@@ -65,7 +65,7 @@ const CAMPUS_CONFIG = Object.freeze({
     id: 'nanhai',
     label: '华师南海校区',
     hasOffCampus: true,             // 有校内/校外件（下单页显示 scope 选择器）
-    roomRule: 'numeric',            // 门牌：numeric(3-4位) | free(自由填写)
+    roomRule: 'numeric',            // 门牌：numeric(3-4位数字，套间可加1位字母) | free(自由填写)
     stations: Object.freeze([]),    // 驿站；空 = 无驿站概念
     scopeStations: Object.freeze([
       Object.freeze({ value: 'campus', title: '校内', label: '菜鸟驿站', priceScope: 'campus' }),
@@ -136,6 +136,7 @@ const ROUTES = {
   riderHall: '/pages/rider/hall/hall',
   riderTasks: '/pages/rider/tasks/tasks',
   createOrder: '/packages/order/create/create',
+  foodCreate: '/packages/order/food-create/food-create',
   orderDetail: '/packages/order/detail/detail',
   samplePickup: '/packages/order/sample/sample',
   sizeGuide: '/packages/order/size-guide/size-guide',

@@ -48,6 +48,16 @@ const {
   CAMPUSES,
   CAMPUS_CONFIG
 } = require('../campus-config')
+const {
+  FOOD_PICKUP_POINTS,
+  FOOD_OPEN_TIME,
+  FOOD_CLOSE_TIME,
+  FOOD_DELIVERY_MINUTES,
+  getFoodPickupPoint,
+  resolveFoodPickupLocation,
+  isFoodCampus
+} = require('../food-config')
+const { calculateFoodPrice } = require('../food-pricing')
 
 const router = express.Router()
 const loginLimiter = rateLimit({
@@ -68,8 +78,9 @@ function normalizeBuilding(value, buildingKeys) {
 
 function normalizeRoom(value) {
   const result = String(value || '').trim()
-  if (!/^\d{3,4}$/.test(result)) throw new HttpError(400, '请输入3至4位门牌号', 'INVALID_ROOM')
-  return result
+  // 门牌：3–4 位数字，套间可加 1 位字母后缀（如 401A）；字母归一化为大写，避免同一套间大小写不一致。
+  if (!/^\d{3,4}[A-Za-z]?$/.test(result)) throw new HttpError(400, '请输入3至4位门牌号，例如421或401A', 'INVALID_ROOM')
+  return result.toUpperCase()
 }
 
 // 石牌楼栋：白名单校验；房号自由填（不按楼层计价，无需格式校验）。
@@ -389,6 +400,7 @@ function mapOrder(row, options = {}) {
   const campus = normalizeCampusLenient(row.campus)
   const campusCfg = getCampusConfig(campus)
   const includePrivate = options.includePrivate === true
+  const isFood = row.order_type === 'food'
   const gender = buildingGender(formatDormBuilding(row.building, campus), row.room, campusCfg && campusCfg.buildingGender)
   const rawItems = parseItemDetails(row.item_details_json)
   const stationLabelOf = scope => {
@@ -419,13 +431,23 @@ function mapOrder(row, options = {}) {
   return {
     id: row.id,
     status: row.status,
-    statusText: orderStatusText[row.status] || row.status,
+    statusText: isFood && row.status === 'picked' ? '骑手已取餐' : (orderStatusText[row.status] || row.status),
+    orderType: isFood ? 'food' : 'express',
+    food: isFood ? {
+      pickupPoint: row.food_pickup_point || '',
+      pickupPointLabel: (getFoodPickupPoint(row.food_pickup_point) || {}).label || '',
+      pickupArea: (getFoodPickupPoint(row.food_pickup_point) || {}).area || '',
+      pickupLocation: row.food_pickup_location || '',
+      pickupCode: includePrivate ? (row.food_pickup_code || '') : '',
+      merchantName: row.food_merchant_name || '',
+      baseFee: Number(row.food_base_fee) || 0
+    } : null,
     campus,
     address: row.address || '',
     pickupStation: row.pickup_station || '',
     pickupStationText,
     urgency: row.urgency,
-    urgencyText: urgencyText[row.urgency] || row.urgency,
+    urgencyText: isFood ? '外卖代取' : (urgencyText[row.urgency] || row.urgency),
     pickupScope: hasStation ? '' : mappedScope,
     pickupScopes: hasStation ? [] : (itemScopes.length ? itemScopes : (row.pickup_scope ? [row.pickup_scope] : [])),
     pickupScopeText: hasStation ? '' : (mappedScope === 'mixed' ? '校内+校外' : (pickupScopeText[mappedScope] || '')),
@@ -454,9 +476,10 @@ function mapOrder(row, options = {}) {
     riderName: row.rider_name || '',
     riderPhone: options.includeRiderPhone ? (row.rider_phone || '') : '',
     deadlineAt: unixMilliseconds(row.deadline_at),
-    deadline: row.deadline_text || deadlineText(row.urgency, row.close_time),
+    deadline: isFood ? '下单后 30 分钟送达' : (row.deadline_text || deadlineText(row.urgency, row.close_time)),
     // 保留 deadline 供审核及旧包使用，正常模式的新包展示从下单起算的时限。
-    deliveryDeadline: row.urgency === 'urgent' ? '下单后 1 小时'
+    deliveryDeadline: isFood ? '下单后 30 分钟送达'
+      : row.urgency === 'urgent' ? '下单后 1 小时'
       : row.urgency === 'soon' ? '下单后 4 小时' : (row.deadline_text || deadlineText(row.urgency, row.close_time)),
     createdAtMs: unixMilliseconds(row.created_at),
     acceptedAtMs: unixMilliseconds(row.accepted_at),
@@ -750,7 +773,102 @@ async function readMiniSettings(executor = pool, campus = 'nanhai') {
   }
 }
 
+function readFoodOrderInput(body) {
+  const pickupPoint = validate.oneOf(body && body.pickupPoint, '取餐点', FOOD_PICKUP_POINTS.map(item => item.value))
+  const uploadId = validate.string(body && body.uploadId, '取餐凭证', { min: 16, max: 64 })
+  const quotedTotal = validate.numeric(body.quotedTotal, '前端报价', { min: 0, max: 10000 })
+  return {
+    orderType: 'food',
+    pickupPoint,
+    pickupCode: validate.string(body && body.pickupCode, '取餐识别信息', { max: 50 }),
+    merchantName: validate.string(body && body.merchantName, '商家名', { max: 40 }),
+    note: validate.string(body && body.note, '备注', { max: 100 }),
+    couponId: validate.string(body && body.couponId, '优惠券', { max: 32 }),
+    quotedTotal,
+    uploadId
+  }
+}
+
+async function createFoodOrder(request, response, campus, cnMinutes) {
+  if (!isFoodCampus(campus)) throw new HttpError(403, '外卖代取暂未开放该校区', 'FOOD_CAMPUS_CLOSED')
+  const [reviewRows] = await pool.execute('SELECT review_mode FROM platform_settings WHERE campus = ? LIMIT 1', [campus])
+  // 审核模式：express 下单无服务端 review_mode 拒绝（靠前端隐藏 + 通知侧拦截）；food 这里显式拒绝（方案书 §4.1，增强）。
+  if (reviewRows[0] && Number(reviewRows[0].review_mode) !== 0) throw new HttpError(403, '当前审核模式下暂不开放外卖代取', 'FOOD_REVIEW_MODE_CLOSED')
+  const [foodOpenHour, foodOpenMinute] = FOOD_OPEN_TIME.split(':').map(Number)
+  if (cnMinutes < foodOpenHour * 60 + foodOpenMinute) throw new HttpError(403, `外卖代取 ${FOOD_OPEN_TIME}–${FOOD_CLOSE_TIME} 可下单`, 'FOOD_WINDOW_CLOSED')
+  const input = readFoodOrderInput(request.body || {})
+  const created = await transaction(async connection => {
+    request.miniUser = await lockCampusUser(connection, request.miniUser.id, campus)
+    if (!request.miniUser.building || !request.miniUser.room) {
+      throw new HttpError(409, '请先完善新校区收货地址', 'PROFILE_ADDRESS_REQUIRED')
+    }
+    const pickupPoint = getFoodPickupPoint(input.pickupPoint)
+    const pickupLocation = input.pickupPoint === 'dorm_downstairs' ? resolveFoodPickupLocation(request.miniUser.building) : ''
+    if (input.pickupPoint === 'dorm_downstairs' && !pickupLocation) throw new HttpError(400, '该楼栋暂未配置楼下取餐位置', 'FOOD_PICKUP_LOCATION_UNKNOWN')
+    const [settingsRows] = await connection.execute('SELECT commission_rate FROM platform_settings WHERE campus = ? LIMIT 1', [campus])
+    if (!settingsRows.length) throw new HttpError(503, '平台设置尚未初始化', 'SETTINGS_NOT_INITIALIZED')
+    const pricing = calculateFoodPrice(pickupPoint, request.miniUser.building, settingsRows[0])
+    const [uploads] = await connection.execute(
+      `SELECT id FROM order_uploads WHERE user_id = ? AND kind = 'pickup' AND status = 'uploaded' AND id = ? FOR UPDATE`,
+      [request.miniUser.id, input.uploadId]
+    )
+    if (!uploads.length) throw new HttpError(400, '取餐凭证已失效，请重新上传', 'PICKUP_UPLOAD_INVALID')
+    let discount = 0
+    let coupon = null
+    if (input.couponId) {
+      const [coupons] = await connection.execute(
+        `SELECT id, campaign_id, name, amount, min_spend, campus FROM user_coupons
+          WHERE id = ? AND user_id = ? AND status = 'available' AND used_order_id IS NULL AND expires_at > UTC_TIMESTAMP()
+          LIMIT 1 FOR UPDATE`,
+        [input.couponId, request.miniUser.id]
+      )
+      coupon = coupons[0]
+      if (!coupon) throw new HttpError(409, '优惠券不可用，请刷新后重试', 'COUPON_UNAVAILABLE')
+      if (coupon.campus && coupon.campus !== campus) throw new HttpError(409, '该优惠券仅限指定校区使用', 'COUPON_CAMPUS_MISMATCH')
+      if (pricing.total < Number(coupon.min_spend)) throw new HttpError(409, '未达到优惠券使用门槛', 'COUPON_MIN_SPEND_NOT_MET')
+      discount = Math.min(pricing.total, Number(coupon.amount))
+    }
+    const payableAmount = Number((pricing.total - discount).toFixed(2))
+    const quotedCents = Math.round(Number(input.quotedTotal) * 100)
+    const payableCents = Math.round(payableAmount * 100)
+    if (Math.abs(quotedCents - payableCents) > 1) throw new HttpError(409, '订单价格已更新，请返回下单页刷新后重试', 'PRICE_QUOTE_CHANGED')
+    const orderId = createOrderId()
+    const deadlineAt = new Date(Date.now() + FOOD_DELIVERY_MINUTES * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
+    const riderIncome = Number((pricing.total * (1 - pricing.commissionRate / 100)).toFixed(2))
+    await connection.execute(
+      `INSERT INTO orders (id, user_id, contact_name, phone, building, room, campus, address, pieces, urgency, no_upstairs,
+         pricing_model, pricing_version, order_type, food_pickup_point, food_pickup_location, food_pickup_code, food_merchant_name, food_base_fee,
+         item_subtotal, bundle_discount, urgency_fee, door_fee, building_fee,
+         pickup_screenshot_url, original_price, coupon_discount, paid_amount, rider_income, status, deadline_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'today', 0,
+         'food_v1', ?, 'food', ?, ?, ?, ?, ?,
+         0, 0, 0, 0, ?,
+         ?, ?, ?, 0, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
+      [orderId, request.miniUser.id, request.miniUser.nickname, request.miniUser.phone, request.miniUser.building, request.miniUser.room, campus, '',
+        pricing.pricingVersion,
+        input.pickupPoint, pickupLocation, input.pickupCode, input.merchantName, pricing.baseFee,
+        pricing.buildingFee, input.uploadId, pricing.total, discount, riderIncome, payableAmount <= 0 ? 'waiting' : 'unpaid', deadlineAt]
+    )
+    if (payableAmount <= 0) await queueNewOrderRiderEmail(connection, orderId)
+    await connection.execute("UPDATE order_uploads SET status = 'attached', updated_at = UTC_TIMESTAMP() WHERE id = ?", [input.uploadId])
+    await connection.execute("INSERT INTO order_attachments (order_id, upload_id, kind, created_at) VALUES (?, ?, 'pickup', UTC_TIMESTAMP())", [orderId, input.uploadId])
+    if (coupon) {
+      const couponFields = payableAmount <= 0
+        ? "status = 'used', used_order_id = ?, used_at = UTC_TIMESTAMP()"
+        : "used_order_id = ?"
+      await connection.execute(`UPDATE user_coupons SET ${couponFields}, updated_at = UTC_TIMESTAMP() WHERE id = ?`, [orderId, coupon.id])
+    }
+    if (coupon && coupon.campaign_id) await connection.execute(
+      'UPDATE coupon_campaigns SET used_count = used_count + 1, updated_at = UTC_TIMESTAMP() WHERE id = ?',
+      [coupon.campaign_id]
+    )
+    return mapOrder(await findOrder(connection, orderId), { includePrivate: true })
+  })
+  return sendIdempotent(request, response, { order: created }, 201)
+}
+
 function readOrderInput(body, campus) {
+  if (body && body.orderType === 'food') return readFoodOrderInput(body)
   const cfg = getCampusConfig(campus)
   const isFree = Boolean(cfg && cfg.roomRule === 'free')
   const urgency = validate.string(body && body.urgency, '送达时限', { min: 1, max: 12 })
@@ -857,13 +975,17 @@ router.post('/uploads/delivery', authenticateMini, uploadMiddleware, asyncRoute(
 router.post('/orders', authenticateMini, requireMiniIdempotency, asyncRoute(async (request, response) => {
   const service = await readServiceStatus()
   if (service.status === 'closed') throw new HttpError(403, '节假日暂停服务，暂不接收订单', 'SERVICE_CLOSED')
-  // 每日下单时间窗口：中国时间 07:30–20:00，其余时段（含凌晨）暂停下单。
+  // 每日下单时间窗口：中国时间 07:30–20:00（全局；外卖在 createFoodOrder 内再叠加 08:00 起）。
   // 前端 config/business.js 的 openTime/cutoffHour 必须与此保持一致；这里才是唯一真实约束点。
   const cnNow = new Date(Date.now() + 8 * 60 * 60 * 1000)
   const cnMinutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes()
   if (cnMinutes >= 20 * 60 || cnMinutes < 7 * 60 + 30) throw new HttpError(403, '每日 07:30–20:00 可下单，请稍后再试', 'ORDER_WINDOW_CLOSED')
   const campus = normalizeCampusLenient(request.miniUser.campus)
-  const input = readOrderInput(request.body || {}, campus)
+  const body = request.body || {}
+  const orderType = body.orderType || 'express'
+  if (!['express', 'food'].includes(orderType)) throw new HttpError(400, '订单类型无效', 'INVALID_ORDER_TYPE')
+  if (orderType === 'food') return createFoodOrder(request, response, campus, cnMinutes)
+  const input = readOrderInput(body, campus)
   const created = await transaction(async connection => {
     request.miniUser = await lockCampusUser(connection, request.miniUser.id, campus)
     if (!request.miniUser.building || !request.miniUser.room) {
@@ -1353,11 +1475,12 @@ router.post('/orders/:id/report-missing', authenticateMini, requireMiniIdempoten
     )
     if (!existing.length) {
       const claimId = `AS${crypto.randomBytes(8).toString('hex').toUpperCase()}`
+      const description = target.order_type === 'food' ? '用户反馈未收到外卖，等待客服核实。' : '用户反馈未收到快递，等待客服核实。'
       await connection.execute(
         `INSERT INTO after_sales
            (id, order_id, type, description, item_value, claim_amount, evidence_json, status, created_at, updated_at)
-         VALUES (?, ?, 'missing_delivery', '用户反馈未收到快递，等待客服核实。', 0, 0, '[]', 'open', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-        [claimId, orderId]
+         VALUES (?, ?, 'missing_delivery', ?, 0, 0, '[]', 'open', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
+        [claimId, orderId, description]
       )
     }
     await connection.execute("UPDATE orders SET status = 'disputed', updated_at = UTC_TIMESTAMP() WHERE id = ?", [orderId])

@@ -19,6 +19,14 @@ const itemGap = rpxToPx(20, viewport.windowWidth)
 const initialProgress = getRiderProgress(0)
 const HALL_FRESH_MS = 5 * 1000
 
+// 外卖单的取餐点展示文案：「您宿舍楼下」拼楼栋上下文（教师公寓A/B座），其余取实际取餐位置/点label。
+function foodPickupDisplay(order) {
+  const food = (order && order.food) || {}
+  let pickup = food.pickupLocation || food.pickupPointLabel || ''
+  if (pickup === '您宿舍楼下' && order.building) pickup = `${pickup}（${order.building}）`
+  return pickup || '—'
+}
+
 createPage({
   data: {
     recycleOrders: [], listTotal: 0, taskCount: 0, maxActiveOrders: initialProgress.maxActiveOrders,
@@ -92,6 +100,11 @@ createPage({
         // 后端已按楼层算好性别（房间号仍隐藏）；后端未返回时按楼栋本地兜底
         const campusCfg = getCampusConfig(item.campus)
         const gender = item.buildingGender || buildingGender(item.building, '', campusCfg && campusCfg.buildingGender)
+        // 外卖单无快递 scope，按取餐点校内外归属映射，让「校内/校外」筛选对外卖单同样生效
+        if (item.orderType === 'food' && !item.pickupScope) {
+          const area = (item.food && item.food.pickupArea) || ''
+          item.pickupScope = area === 'outside' ? 'off_campus' : 'campus'
+        }
         return Object.assign({}, item, {
           buildingGender: gender,
           buildingGenderText: item.buildingGenderText || BUILDING_GENDER_TEXT[gender] || '',
@@ -193,9 +206,14 @@ createPage({
     const order = (this.allOrders || []).find(item => item.id === id)
     if (!order || order.status !== 'waiting') { wx.showToast({ title: '订单已被接走', icon: 'none' }); this.refresh(); return }
     if (order.blocked) { wx.showToast({ title: order.blockReason || '该订单暂不可接', icon: 'none' }); return }
+    const deadlineText = this.data.reviewMode ? order.deadline : (order.deliveryDeadline || order.deadline)
+    const incomeText = this.data.reviewMode ? '' : `\n本单收入 ¥${order.price.toFixed(2)}`
+    const content = order.orderType === 'food'
+      ? `外卖代取\n取餐：${foodPickupDisplay(order)}\n送至${order.building}（宿舍门口）\n需在${deadlineText}前送达${incomeText}`
+      : `${order.pieces}件快递\n${order.isLarge ? '包含大件\n' : ''}送至${order.building}\n需在${deadlineText}前送达${incomeText}`
     wx.showModal({
       title: '确认抢单？',
-      content: `${order.pieces}件快递\n${order.isLarge ? '包含大件\n' : ''}送至${order.building}\n需在${this.data.reviewMode ? order.deadline : (order.deliveryDeadline || order.deadline)}前送达${this.data.reviewMode ? '' : `\n本单收入 ¥${order.price.toFixed(2)}`}`,
+      content,
       confirmText: '确认抢单',
       success: result => {
         if (!result.confirm) return

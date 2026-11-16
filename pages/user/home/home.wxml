@@ -19,12 +19,23 @@
   <view class="hero {{serviceClosed ? 'hero-closed' : ''}}" bindtap="goCreate">
     <view class="hero-copy">
       <view class="hero-kicker">CAMPUS EXPRESS</view>
-      <view class="hero-title">{{reviewMode ? '我要登记' : '我要找代拿'}}</view>
-      <view class="hero-sub">{{reviewMode ? '添加取件凭证，登记一条快递信息' : '上传截图，最快 1 小时送到宿舍门口'}}</view>
+      <view class="hero-title">{{reviewMode ? '我要登记' : '快递代拿'}}</view>
+      <view class="hero-sub">{{reviewMode ? '添加取件凭证，登记一条快递信息' : '你有快递，我来跑腿'}}</view>
       <view class="hero-action">{{serviceClosed ? '暂停服务' : (reviewMode ? '提交登记' : '现在下单')}}<text wx:if="{{!serviceClosed}}">→</text></view>
     </view>
     <!-- 右上角纸箱贴纸：新设计元素，纯装饰，随整卡一起响应 goCreate -->
     <view wx:if="{{!reviewMode}}" class="hero-box">📦</view>
+  </view>
+
+  <!-- 外卖代取入口：仅华师南海 + 正常模式（非审核模式）展示（方案 §2/§4.1） -->
+  <view wx:if="{{showFoodEntry}}" class="hero hero-food" bindtap="goFoodCreate">
+    <view class="hero-copy">
+      <view class="hero-kicker">FOOD DELIVERY</view>
+      <view class="hero-title">外卖代取</view>
+      <view class="hero-sub">饭到门口，人不下床</view>
+      <view class="hero-action">现在下单<text>→</text></view>
+    </view>
+    <view class="hero-box">🍜</view>
   </view>
 
   <view class="section-head row between">

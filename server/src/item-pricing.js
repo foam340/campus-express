@@ -103,5 +103,7 @@ module.exports = {
   ITEM_SIZES,
   ITEMIZED_PRICING_CURRENT_VERSION,
   SOON_URGENCY_FEE,
+  moneyToCents,
+  centsToMoney,
   calculateItemizedPrice
 }

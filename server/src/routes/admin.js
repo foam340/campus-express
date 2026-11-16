@@ -18,6 +18,7 @@ const { sendRiderWithdrawalEmail } = require('../urgent-email')
 const { SOON_URGENCY_FEE } = require('../item-pricing')
 const { buildWithdrawalEmail } = require('../rider-notify')
 const { isKnownCampus, DEFAULT_CAMPUS, normalizeCampusLenient, stationLabel, CAMPUS_CONFIG } = require('../campus-config')
+const { getFoodPickupPoint } = require('../food-config')
 
 const router = express.Router()
 const AUTO_CONFIRM_HOURS = 12
@@ -101,6 +102,7 @@ function mapOrder(row) {
   const building = formatDormBuilding(row.building, row.campus)
   const campusCfg = CAMPUS_CONFIG[row.campus]
   const gender = buildingGender(building, row.room, campusCfg && campusCfg.buildingGender)
+  const isFood = row.order_type === 'food'
   let itemDetails = []
   try {
     const parsed = typeof row.item_details_json === 'string' ? JSON.parse(row.item_details_json) : row.item_details_json
@@ -110,6 +112,16 @@ function mapOrder(row) {
   const pickupScope = itemScopes.length > 1 ? 'mixed' : (itemScopes[0] || row.pickup_scope || '')
   return {
     id: row.id,
+    orderType: isFood ? 'food' : 'express',
+    food: isFood ? {
+      pickupPoint: row.food_pickup_point || '',
+      pickupPointLabel: (getFoodPickupPoint(row.food_pickup_point) || {}).label || '',
+      pickupArea: (getFoodPickupPoint(row.food_pickup_point) || {}).area || '',
+      pickupLocation: row.food_pickup_location || '',
+      pickupCode: row.food_pickup_code || '',
+      merchantName: row.food_merchant_name || '',
+      baseFee: Number(row.food_base_fee) || 0
+    } : null,
     campus: normalizeCampusLenient(row.campus),
     contactName: row.contact_name || '',
     phone: row.phone || '',
@@ -122,7 +134,7 @@ function mapOrder(row) {
     isLarge: Boolean(row.is_large),
     noUpstairs: Boolean(row.no_upstairs),
     urgency: row.urgency || '',
-    urgencyText: urgencyLabels[row.urgency] || row.urgency || '',
+    urgencyText: isFood ? '外卖代取' : (urgencyLabels[row.urgency] || row.urgency || ''),
     pickupScope,
     pickupScopeText: pickupScope === 'mixed' ? '校内+校外' : (pickupScopeLabels[pickupScope] || ''),
     pickupStation: row.pickup_station || '',
@@ -149,7 +161,7 @@ function mapOrder(row) {
     refundLastError: row.refund_last_error || '',
     attachmentCount: Number(row.attachment_count) || 0,
     status: row.status || 'waiting',
-    statusText: statusLabels[row.status] || row.status || '',
+    statusText: isFood && row.status === 'picked' ? '已取餐' : (statusLabels[row.status] || row.status || ''),
     createdAtMs: Number(row.created_at_ms) || 0
   }
 }
@@ -221,7 +233,7 @@ router.get('/dashboard', requireRoles('operator', 'customer_service', 'finance',
     pool.query(
       `SELECT o.id, o.contact_name, o.phone, o.building, o.room, o.pieces, o.is_large, o.no_upstairs,
                o.urgency, o.pickup_scope, o.campus, o.address, o.pickup_station, o.pricing_model, o.pricing_version, o.item_details_json, o.item_subtotal,
-               o.bundle_discount, o.urgency_fee, o.door_fee, o.building_fee, o.original_price, o.paid_amount, o.status,
+               o.bundle_discount, o.urgency_fee, o.door_fee, o.building_fee, o.original_price, o.paid_amount, o.status, o.order_type, o.food_pickup_point, o.food_pickup_location, o.food_pickup_code, o.food_merchant_name, o.food_base_fee,
                o.rider_id, o.rider_income, o.income_frozen_at, o.settled_at, o.withhold_rider_income,
                refund.amount AS refund_amount, refund.status AS refund_status, refund.last_error AS refund_last_error,
                (SELECT COUNT(*) FROM order_attachments oa_count WHERE oa_count.order_id = o.id) AS attachment_count,
@@ -619,6 +631,8 @@ router.get('/orders', requireRoles('operator', 'customer_service', 'finance', 'a
   const keyword = validate.string(request.query.keyword, '搜索词', { max: 80 })
   const status = validate.string(request.query.status, '订单状态', { max: 20 })
   if (status && !orderStatuses.includes(status)) throw new HttpError(400, '订单状态无效', 'INVALID_ORDER_STATUS')
+  const orderType = validate.string(request.query.orderType, '订单类型', { max: 16 })
+  if (orderType && !['express', 'food'].includes(orderType)) throw new HttpError(400, '订单类型无效', 'INVALID_ORDER_TYPE')
 
   const where = []
   const values = []
@@ -626,6 +640,7 @@ router.get('/orders', requireRoles('operator', 'customer_service', 'finance', 'a
   where.push('o.campus = ?')
   values.push(campus)
   if (status) { where.push('o.status = ?'); values.push(status) }
+  if (orderType) { where.push('o.order_type = ?'); values.push(orderType) }
   if (keyword) {
     where.push(`(o.id LIKE ? OR o.contact_name LIKE ? OR o.phone LIKE ? OR r.name LIKE ? OR r.name_note LIKE ? OR r.phone LIKE ? OR CONCAT(o.building, o.room) LIKE ?)`)
     const like = `%${keyword.replace(/[\\%_]/g, '\\$&')}%`
@@ -637,7 +652,7 @@ router.get('/orders', requireRoles('operator', 'customer_service', 'finance', 'a
     pool.query(
       `SELECT o.id, o.contact_name, o.phone, o.building, o.room, o.pieces, o.is_large, o.no_upstairs,
                o.urgency, o.pickup_scope, o.campus, o.address, o.pickup_station, o.pricing_model, o.pricing_version, o.item_details_json, o.item_subtotal,
-               o.bundle_discount, o.urgency_fee, o.door_fee, o.building_fee, o.original_price, o.paid_amount, o.status,
+               o.bundle_discount, o.urgency_fee, o.door_fee, o.building_fee, o.original_price, o.paid_amount, o.status, o.order_type, o.food_pickup_point, o.food_pickup_location, o.food_pickup_code, o.food_merchant_name, o.food_base_fee,
                o.rider_id, o.rider_income, o.income_frozen_at, o.settled_at, o.withhold_rider_income,
                refund.amount AS refund_amount, refund.status AS refund_status, refund.last_error AS refund_last_error,
                (SELECT COUNT(*) FROM order_attachments oa_count WHERE oa_count.order_id = o.id) AS attachment_count,

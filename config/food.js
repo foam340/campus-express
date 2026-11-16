@@ -1,0 +1,57 @@
+// 外卖代取：前端配置（镜像 server/src/food-config.js；对齐 docs/plans/校园递小帮-外卖代拿机制设计方案.md）。
+// 仅华师南海试行；已接后端（orderType=food 下单，服务端计价/校验为准，本文件仅用于前端展示与预填报价）。
+// 取餐点、基础费、9栋附加费、营业时段、30分钟送达时限、12项宿舍楼下映射均为负责人已确认项
+// （方案 §2 / §3.1 / §3.3 / §4.2.1）；满减不参与、抽成 10%、券按校区通用已确认。
+
+const FOOD_OPEN_TIME = '08:00'
+const FOOD_CLOSE_TIME = '20:00'
+const FOOD_DELIVERY_MINUTES = 30
+const FOOD_BUILDING_9_FEE = 0.5
+
+// 取餐点：value 为稳定标识；area inside/outside/dorm（dorm = 按收货楼栋映射）；fee 为每单基础费（元）。
+const FOOD_PICKUP_POINTS = [
+  { value: 'north_gate', label: '北门', area: 'inside', fee: 1 },
+  { value: 'southeast_gate', label: '东南门', area: 'inside', fee: 1 },
+  { value: 'sunshine', label: '阳光', area: 'outside', fee: 1.5 },
+  { value: 'commercial_street', label: '商业街', area: 'inside', fee: 0.5 },
+  { value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0.5 }
+]
+
+// 「您宿舍楼下」取餐选项：按用户收货楼栋映射到实际取餐位置（南海 12 项，方案 §4.2.1）。
+// 教师公寓A/B座映射值保留「您宿舍楼下」，含义为该用户本单收货公寓楼下（用户侧显示此文案）。
+const FOOD_DORM_PICKUP_MAP = {
+  '1栋': '1栋正面侧边二层小平台',
+  '2栋': '4栋侧门',
+  '3栋': '4栋侧门',
+  '4栋': '4栋侧门',
+  '5栋': '4栋侧门',
+  '6栋': '4栋侧门',
+  '7栋': '8栋侧门',
+  '8栋': '8栋侧门',
+  '9栋': '9栋楼下停车场',
+  '25号楼': '8栋侧门',
+  '教师公寓A座': '您宿舍楼下',
+  '教师公寓B座': '您宿舍楼下'
+}
+
+// 送达 9 栋每单加 0.5 元（对所有取餐点均适用，方案 §3.1）。
+function isFoodBuilding9(building) {
+  return String(building || '').trim().replace(/栋$/, '') === '9'
+}
+
+// 「您宿舍楼下」按楼栋解析后的实际取餐位置；未命中映射返回空串。
+function resolveFoodPickupLocation(building) {
+  const key = String(building || '').trim()
+  return FOOD_DORM_PICKUP_MAP[key] || ''
+}
+
+module.exports = {
+  FOOD_OPEN_TIME,
+  FOOD_CLOSE_TIME,
+  FOOD_DELIVERY_MINUTES,
+  FOOD_BUILDING_9_FEE,
+  FOOD_PICKUP_POINTS,
+  FOOD_DORM_PICKUP_MAP,
+  isFoodBuilding9,
+  resolveFoodPickupLocation
+}

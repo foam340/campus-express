@@ -65,7 +65,7 @@
       </picker>
       <view class="field room-field">
         <view class="field-icon purple-icon"><image src="/assets/icons/field-door.png" /></view>
-        <view class="field-body"><text>门牌号</text><input type="number" maxlength="4" placeholder="例如：123" bindinput="inputRoom" /><view class="field-helper">123表示1楼23号</view></view>
+        <view class="field-body"><text>门牌号</text><input maxlength="5" placeholder="例如：421 或 401A" bindinput="inputRoom" /><view class="field-helper">首位表示楼层，套间可加1位字母</view></view>
       </view>
     </block>
     <view class="agree" bindtap="toggleAgree"><view class="check {{agreed?'checked':''}}">{{agreed?'✓':''}}</view><text>我已阅读并同意<text class="link-text" catchtap="showRulesTip">《用户服务规则》</text>和<text class="link-text" catchtap="showRulesTip">《隐私说明》</text></text></view>

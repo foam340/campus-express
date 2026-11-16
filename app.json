@@ -16,6 +16,7 @@
       "root": "packages/order",
       "pages": [
         "create/create",
+        "food-create/food-create",
         "detail/detail",
         "sample/sample",
         "size-guide/size-guide"

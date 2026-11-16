@@ -7,7 +7,8 @@ function isPhone(value) {
 }
 
 function isRoom(value) {
-  return /^[1-9]\d{2,3}$/.test(String(value || '').trim())
+  // 门牌：3–4 位数字，套间可加 1 位字母后缀（如 401A）；与后端 normalizeRoom 保持一致。
+  return /^[1-9]\d{2,3}[A-Za-z]?$/.test(String(value || '').trim())
 }
 
 function isName(value) {
@@ -67,7 +68,7 @@ function validateRegistration(data) {
     if (!getDormBuildings(data.campus).includes(data.building || '')) return '请选择宿舍楼'
     return ''
   }
-  if (!isRoom(data.room)) return '请输入正确的门牌号，例如421'
+  if (!isRoom(data.room)) return '请输入正确的门牌号，例如421或401A'
   if (!getDormBuildings(data.campus).includes(data.building || '')) return '请选择宿舍楼'
   return ''
 }

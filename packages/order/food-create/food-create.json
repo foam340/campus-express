@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "外卖代取",
+  "usingComponents": {
+    "network-banner": "/components/network-banner/network-banner"
+  }
+}

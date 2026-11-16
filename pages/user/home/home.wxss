@@ -296,6 +296,15 @@
 }
 .hero-closed { filter: grayscale(0.72); opacity: 0.72; }
 
+/* ---------- 外卖代拿主卡：与快递主卡同一套贴纸结构，仅换暖橙配色 ---------- */
+.hero.hero-food {
+  background: repeating-linear-gradient(-45deg, #FFB340 0 28rpx, #E8890C 28rpx 56rpx);
+}
+.hero.hero-food .hero-copy { background-color: #C97A0A; }
+.hero.hero-food .hero-kicker { color: #FFE3B8; }
+/* 外卖卡按钮：白底胶囊不变，仅文字换成卡片同款深暖橙（对齐快递卡的深蓝字） */
+.hero.hero-food .hero-action { color: #C97A0A; }
+
 /* ---------- 领券弹窗：沿用原结构，改为暖橙票券感 ---------- */
 .gift-mask { position: fixed; z-index: 200; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; padding: 42rpx; background: rgba(22, 35, 59, 0.52); }
 .gift-modal { width: 100%; max-width: 610rpx; max-height: 80vh; overflow-y: auto; padding: 42rpx 36rpx 32rpx; border-radius: 36rpx; background: var(--color-surface); border: var(--border-ink-width) solid var(--color-ink); box-shadow: 0 24rpx 60rpx rgba(22, 35, 59, 0.35); }
