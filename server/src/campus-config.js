@@ -52,7 +52,7 @@ const CAMPUS_CONFIG = Object.freeze({
     hasOffCampus: true,                 // 有「校内/校外」件（下单页 4/6 价）
     buildingKeys: NANHAI_BUILDING_KEYS, // 楼栋白名单（归一化键，纯数字）
     buildingKeysNumeric: true,          // 校验时需 strip「号楼/号栋/栋」后缀 + toUpperCase
-    roomRule: 'numeric',                // 门牌：numeric(3–4 位数字) | free(石牌/新校区默认)
+    roomRule: 'numeric',                // 门牌：numeric(3–4 位数字，套间可加 1 位字母) | free(石牌/新校区默认)
     stations: Object.freeze([]),        // 驿站列表；空 = 无驿站概念
     scopeStations: Object.freeze([
       Object.freeze({ value: 'campus', title: '校内', label: '菜鸟驿站', priceScope: 'campus' }),
@@ -95,7 +95,7 @@ const CAMPUS_CONFIG = Object.freeze({
     hasOffCampus: true,                 // 有校内/校外件（定价同南海）
     buildingKeys: GQG_BUILDING_KEYS,    // 楼栋白名单（归一化键，1–48、东一、东2）
     buildingKeysNumeric: true,
-    roomRule: 'numeric',                // 数字门牌（同南海）
+    roomRule: 'numeric',                // 数字门牌（同南海，套间可加 1 位字母）
     stations: Object.freeze([]),        // 无驿站选择器（走校内/校外）
     scopeStations: Object.freeze([
       Object.freeze({ value: 'campus', title: '校内', label: '三号门A区快递站', priceScope: 'campus' }),

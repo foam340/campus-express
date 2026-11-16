@@ -52,6 +52,32 @@ function createOrder(payload) {
   })).then(data => data && data.order ? data.order : null)
 }
 
+function createFoodOrder(payload) {
+  const input = payload || {}
+  const pickupPoint = String(input.pickupPoint || '')
+  if (!pickupPoint) return Promise.reject(new Error('FOOD_PICKUP_POINT_REQUIRED'))
+  const path = String(input.pickupImage || '')
+  if (!path) return Promise.reject(new Error('PICKUP_IMAGE_REQUIRED'))
+  return uploadPickupFiles([path]).then(uploadIds => {
+    const uploadId = uploadIds[0]
+    if (!uploadId) throw new Error('PICKUP_UPLOAD_FAILED')
+    return request({
+      url: '/mini/orders', method: 'POST', idempotent: true,
+      data: {
+        orderType: 'food',
+        pickupPoint,
+        uploadId,
+        pickupCode: String(input.pickupCode || ''),
+        merchantName: String(input.merchantName || ''),
+        note: String(input.note || ''),
+        couponId: String(input.couponId || ''),
+        quotedTotal: Math.max(0, Number(input.quotedTotal) || 0)
+      },
+      errorMessage: 'ORDER_CREATE_FAILED'
+    })
+  }).then(data => data && data.order ? data.order : null)
+}
+
 function cancelOrder(id) {
   return request({ url: `/mini/orders/${encodeURIComponent(id)}/cancel`, method: 'POST', data: {}, idempotent: true })
     .then(data => ({ order: data && data.order, refund: data && data.refund || null }))
@@ -125,7 +151,7 @@ function listCampusChangeRequests() {
 }
 
 module.exports = {
-  listMyOrders, getCurrentUser, getOrder, listCoupons, getHomeOverview, redeemCoupon, createOrder, cancelOrder, confirmReceipt, reportMissing,
+  listMyOrders, getCurrentUser, getOrder, listCoupons, getHomeOverview, redeemCoupon, createOrder, createFoodOrder, cancelOrder, confirmReceipt, reportMissing,
   applyRider, listRiderHall, acceptOrder, transferOrder, listRiderTasks, updateRiderStatus, getRiderWallet, requestWithdrawal,
   getPaymentSign, submitFeedback, getMiniSettings, updateRiderEmail, submitCampusChange, listCampusChangeRequests
 }

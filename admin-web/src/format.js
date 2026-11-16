@@ -32,6 +32,17 @@ export function sizeSummary(item) {
   return parts.join(' · ')
 }
 
+export function orderInfoSummary(item) {
+  if (item && item.orderType === 'food') {
+    const food = item.food || {}
+    const parts = ['外卖代取']
+    if (food.pickupPointLabel) parts.push(food.pickupPointLabel)
+    if (food.pickupLocation) parts.push(food.pickupLocation)
+    return parts.join(' · ')
+  }
+  return `${sizeSummary(item)} · ${item.urgencyText || item.urgency || ''}`
+}
+
 export function statusMeta(status) {
   return {
     waiting: ['待接单', 'orange'], accepted: ['已接单', ''], picked: ['已取件', ''], delivering: ['配送中', ''],

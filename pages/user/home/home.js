@@ -25,10 +25,16 @@ function setLastCouponSeenAt(value) {
   wx.setStorageSync('campus_last_coupon_seen', value)
 }
 
+// 外卖代取入口：仅华师南海 + 正常模式（非审核模式）展示（方案 §2/§4.1）。
+function canShowFoodEntry(user, reviewMode) {
+  return reviewMode === false && Boolean(user && user.campus === 'nanhai')
+}
+
 createPage({
   data: {
     user: {}, activeOrder: null, settings: {}, serviceClosed: false, serviceNotice: '',
     reviewMode: store.getSettings().reviewMode !== false,
+    showFoodEntry: false,
     showCouponGift: false, couponGifts: [],
     homeLoading: false
   },
@@ -49,6 +55,7 @@ createPage({
       activeOrder: cached.find(item => !['completed','cancelled'].includes(item.status)) || null,
       settings,
       reviewMode: settings.reviewMode !== false,
+      showFoodEntry: canShowFoodEntry(user, settings.reviewMode !== false),
       serviceClosed: settings.serviceStatus === 'closed',
       serviceNotice: settings.serviceNotice || ''
     })
@@ -64,6 +71,7 @@ createPage({
         activeOrder,
         settings: nextSettings,
         reviewMode: nextSettings.reviewMode !== false,
+        showFoodEntry: canShowFoodEntry(user, nextSettings.reviewMode !== false),
         serviceClosed: nextSettings.serviceStatus === 'closed',
         serviceNotice: nextSettings.serviceNotice || ''
       })
@@ -92,6 +100,7 @@ createPage({
     }).catch(() => {})
   },
   onReviewModeChanged(reviewMode) {
+    this.setData({ showFoodEntry: canShowFoodEntry(this.data.user, reviewMode) })
     if (!reviewMode && store.isRegistrationComplete()) this.checkCouponGifts()
   },
   dismissCouponGift() {
@@ -105,6 +114,9 @@ createPage({
     }
     // 下单页已按校区配置合一（校内/校外开关、驿站、自由地址、审核模式均由下单页按 campus 渲染）。
     wx.navigateTo({ url: ROUTES.createOrder })
+  },
+  goFoodCreate() {
+    wx.navigateTo({ url: ROUTES.foodCreate })
   },
   goOrder() { if (this.data.activeOrder) wx.navigateTo({ url:`${ROUTES.orderDetail}?id=${encodeURIComponent(this.data.activeOrder.id)}&role=user` }) },
   goOrders() { wx.switchTab({ url:ROUTES.orders }) },

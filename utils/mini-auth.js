@@ -79,7 +79,7 @@ function register(profile, retried) {
 
 function hasCompleteProfile(profile) {
   return profile && /^1\d{10}$/.test(String(profile.phone || '')) &&
-    /^[1-8]栋$/.test(String(profile.building || '')) && /^\d{3,4}$/.test(String(profile.room || ''))
+    /^[1-8]栋$/.test(String(profile.building || '')) && /^\d{3,4}[A-Za-z]?$/.test(String(profile.room || ''))
 }
 
 function selectBootstrapProfile(localProfile, options) {

@@ -23,9 +23,10 @@
 .add-shot { display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--color-primary); background:var(--color-surface-2); border:2rpx dashed var(--color-divider); font-size:36rpx; }.add-shot text { margin-top:8rpx; color:var(--color-muted); font-size:21rpx; }.delivery-tip { margin-top:18rpx; line-height:1.6; }
 .action-area { margin-top:28rpx; }.text-action { padding:26rpx; text-align:center; color:var(--color-text-2); font-size:24rpx; }.danger-text { color:var(--color-danger); }
 .rider-support-actions { display:flex; flex-direction:column; gap:18rpx; margin-top:22rpx; }
-.rider-support-button { width:100%; height:auto; min-height:44px; justify-content:space-between; gap:18rpx; margin:0; padding:20rpx 24rpx; border:var(--border-ink-width) solid var(--color-ink); box-shadow:0 4rpx 0 var(--color-ink); color:var(--color-primary-deep); font-size:26rpx; line-height:1.4; }
-.rider-support-button>text:first-child { flex:1; min-width:0; text-align:left; }
-.rider-support-arrow { flex:none; font-size:34rpx; line-height:1; }
+/* 骑手「转单/联系客服」：与 .secondary-btn.call-btn（打电话给用户）同款浅蓝胶囊，单行文字，箭头随主色。 */
+.rider-support-button { position:relative; width:100%; height:76rpx; margin:0; padding:0 24rpx; color:var(--color-primary); }
+.rider-support-button>text:first-child { flex:1; min-width:0; text-align:center; }
+.rider-support-arrow { position:absolute; top:50%; right:24rpx; transform:translateY(-50%); font-size:30rpx; line-height:1; color:var(--color-primary); }
 .rider-support-button-pressed { opacity:.85; }
 .hidden-card { display:flex; align-items:center; gap:18rpx; }.hidden-icon { display:flex; flex:none; align-items:center; justify-content:center; width:62rpx; height:62rpx; background:var(--color-primary-soft); border-radius:20rpx; }.hidden-icon image { width:34rpx; height:34rpx; }.hidden-card .muted { margin-top:7rpx; line-height:1.5; }
 

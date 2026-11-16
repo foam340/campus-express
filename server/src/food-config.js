@@ -1,0 +1,80 @@
+/**
+ * 外卖代取（food）配置（server 侧，单一权威）。
+ *
+ * 首期仅华师南海试行；取餐点/价格/宿舍映射/营业时段/送达时限均为负责人已确认项
+ * （方案书 §2/§3.1/§3.3/§4.2.1）。抽成复用 platform_settings.commission_rate（南海=10%）。
+ *
+ * 前端镜像：config/food.js（注意：前端用楼栋展示名，服务端用归一化库存键）。
+ * 依赖方向：本模块不依赖任何业务模块；campus-config / business-rules / mini / rider-notify 均可依赖本模块。
+ */
+
+const FOOD_OPEN_TIME = '08:00'
+const FOOD_CLOSE_TIME = '20:00'
+const FOOD_DELIVERY_MINUTES = 30
+const FOOD_BUILDING_9_FEE = 0.5
+// 抽成沿用南海快递 10%；实际以 platform_settings.commission_rate 为准，此处仅作兜底语义记录。
+const FOOD_COMMISSION_RATE = 10
+
+// 取餐点：value 稳定标识；area ∈ inside/outside/dorm；fee 每单基础费（元）。
+const FOOD_PICKUP_POINTS = Object.freeze([
+  Object.freeze({ value: 'north_gate', label: '北门', area: 'inside', fee: 1 }),
+  Object.freeze({ value: 'southeast_gate', label: '东南门', area: 'inside', fee: 1 }),
+  Object.freeze({ value: 'sunshine', label: '阳光', area: 'outside', fee: 1.5 }),
+  Object.freeze({ value: 'commercial_street', label: '商业街', area: 'inside', fee: 0.5 }),
+  Object.freeze({ value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0.5 })
+])
+
+// 「您宿舍楼下」取餐选项：按收货楼栋（归一化库存键）映射到实际取餐位置（南海 12 项）。
+// key 必须用归一化键（'25' 而非 '25号楼'、'9' 而非 '9栋'），与 users/orders.building 存储形态对齐。
+const FOOD_DORM_PICKUP_MAP = Object.freeze({
+  '1': '1栋正面侧边二层小平台',
+  '2': '4栋侧门',
+  '3': '4栋侧门',
+  '4': '4栋侧门',
+  '5': '4栋侧门',
+  '6': '4栋侧门',
+  '7': '8栋侧门',
+  '8': '8栋侧门',
+  '9': '9栋楼下停车场',
+  '25': '8栋侧门',
+  '教师公寓A座': '您宿舍楼下',
+  '教师公寓B座': '您宿舍楼下'
+})
+
+/** 与 campus-config.js normalizeBuilding 相同的楼栋归一化（strip 栋/号楼/号栋后缀）。 */
+function normalizedBuilding(value) {
+  return String(value || '').trim().replace(/(?:号楼|号栋|栋)$/u, '')
+}
+
+function isFoodBuilding9(building) {
+  return normalizedBuilding(building) === '9'
+}
+
+/** 「您宿舍楼下」按楼栋解析后的实际取餐位置；未命中返回空串。 */
+function resolveFoodPickupLocation(building) {
+  const key = normalizedBuilding(building)
+  return FOOD_DORM_PICKUP_MAP[key] || ''
+}
+
+function isFoodCampus(campus) {
+  return String(campus || '').trim() === 'nanhai'
+}
+
+function getFoodPickupPoint(value) {
+  return FOOD_PICKUP_POINTS.find(item => item.value === value) || null
+}
+
+module.exports = {
+  FOOD_OPEN_TIME,
+  FOOD_CLOSE_TIME,
+  FOOD_DELIVERY_MINUTES,
+  FOOD_BUILDING_9_FEE,
+  FOOD_COMMISSION_RATE,
+  FOOD_PICKUP_POINTS,
+  FOOD_DORM_PICKUP_MAP,
+  normalizedBuilding,
+  isFoodBuilding9,
+  resolveFoodPickupLocation,
+  isFoodCampus,
+  getFoodPickupPoint
+}

@@ -31,7 +31,7 @@ function withoutPrivateImages(order) {
 
 createPage({
   /* loading：无本地缓存、正在拉详情时显示骨架屏（加载失败就不再显示，留给 toast 提示） */
-  data: { order: null, loading: false, role: 'user', step: 0, deliveryImages: [], pendingDeliveryImages: [], contactInitial: '', canRequestCancel: false, showExceptionHint: false, canTransfer: false, sensitiveVisible: true, observationText: '', showPayQr: false, payQrImage: '', reviewMode: true, submitting: false, imageLoading: false, pendingScreenshotCount: 0, pendingDeliveryCount: 0, failedScreenshotCount: 0, failedDeliveryCount: 0, retryingImages: false },
+  data: { order: null, loading: false, role: 'user', step: 0, isFood: false, deliveryImages: [], pendingDeliveryImages: [], contactInitial: '', canRequestCancel: false, showExceptionHint: false, canTransfer: false, sensitiveVisible: true, observationText: '', showPayQr: false, payQrImage: '', reviewMode: true, submitting: false, imageLoading: false, pendingScreenshotCount: 0, pendingDeliveryCount: 0, failedScreenshotCount: 0, failedDeliveryCount: 0, retryingImages: false },
   onLoad(query) {
     this.id = String(query.id || '')
     this.role = query.role === 'rider' ? 'rider' : 'user'
@@ -149,6 +149,7 @@ createPage({
     this.setData({
       order: visibleOrder, role,
       step: STEP_MAP[visibleOrder.status] || 0,
+      isFood: visibleOrder.orderType === 'food',
       deliveryImages: sensitiveVisible && Array.isArray(visibleOrder.deliveryImages) && visibleOrder.deliveryImages.length ? visibleOrder.deliveryImages : [],
       contactInitial: String(visibleOrder.contactName || '').charAt(0),
       canRequestCancel: visibleOrder.accepted && !['delivered', 'completed', 'cancelled', 'disputed'].includes(visibleOrder.status),

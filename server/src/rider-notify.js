@@ -10,6 +10,7 @@ const config = require('./config')
 const { sendRiderNotificationEmail, sendWithdrawalRequestEmail } = require('./urgent-email')
 const { formatDormBuilding } = require('./business-rules')
 const { campusLabel, normalizeCampusLenient, stationLabel, getCampusConfig } = require('./campus-config')
+const { getFoodPickupPoint } = require('./food-config')
 
 const NEW_ORDER_RIDER_EMAIL_TYPE = 'new_order_rider_email'
 const NEW_ORDER_RIDER_SCAN_INTERVAL_MS = 60 * 1000
@@ -31,7 +32,37 @@ function destinationText(order) {
   return formatDormBuilding(order.building, order.campus) || '接单后查看'
 }
 
+function foodPickupText(order) {
+  const point = getFoodPickupPoint(order.food_pickup_point)
+  if (!point) return order.food_pickup_point || '取餐点'
+  if (point.value === 'dorm_downstairs') {
+    const location = order.food_pickup_location || point.label
+    // 教师公寓映射值为「您宿舍楼下」，骑手侧标楼栋避免误解（方案 §4.2.1）
+    if (location === '您宿舍楼下') return `${location}（${formatDormBuilding(order.building, order.campus)}）`
+    return location
+  }
+  return point.label
+}
+
+function buildFoodOrderRiderEmail(order) {
+  const safeId = String(order && order.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(-8)
+  return {
+    subject: `[校园递小帮·外卖] ${campusLabel(order.campus)}校区新外卖订单待接：${safeId}`,
+    text: [
+      `${campusLabel(order.campus)}校区有新的外卖代拿订单：${safeId}`,
+      `取餐点：${foodPickupText(order)}`,
+      `送达楼栋：${destinationText(order)}`,
+      `配送位置：宿舍门口`,
+      `骑手可得：¥${Number(order.rider_income) || 0}`,
+      `送达要求：${order.deadline_cn || '下单后 30 分钟'}`,
+      '',
+      '请打开小程序「骑手大厅」查看并接取外卖订单。'
+    ].join('\n')
+  }
+}
+
 function buildNewOrderRiderEmail(order) {
+  if (order && order.order_type === 'food') return buildFoodOrderRiderEmail(order)
   const safeId = String(order && order.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(-8)
   return {
     subject: `[校园代拿] ${campusLabel(order.campus)}校区新订单待接：${safeId}`,
@@ -132,7 +163,9 @@ async function claimNotification(notificationId) {
 
     // 与抢单、取消保持相同的加锁顺序：先订单，后提醒任务。
     const [orderRows] = await connection.execute(
-      `SELECT id, campus, status, rider_id, building, pickup_scope, pickup_station, pieces, original_price, rider_income
+      `SELECT id, campus, status, rider_id, building, pickup_scope, pickup_station, pieces, original_price, rider_income,
+              order_type, food_pickup_point, food_pickup_location, food_merchant_name, deadline_at,
+              DATE_FORMAT(DATE_ADD(deadline_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:%i') AS deadline_cn
          FROM orders WHERE id = ? LIMIT 1 FOR UPDATE`,
       [orderId]
     )
