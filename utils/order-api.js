@@ -1,13 +1,13 @@
 const { request } = require('./request')
 const { uploadPickupFiles, uploadDeliveryFiles } = require('./upload')
-const { apiBaseUrl } = require('../config/index')
+const { apiBaseUrl, wechatDirectPay } = require('../config/index')
 const { BUSINESS, CAMPUSES } = require('../config/constants')
 
 function listMyOrders() {
   return request({ url: '/mini/orders', showLoading: false, cacheKey: 'remote_my_orders' })
     .then(data => Array.isArray(data && data.items) ? data.items : [])
 }
-function getCurrentUser() { return request({ url: '/mini/me', showLoading: false }).then(data => data && data.user ? data.user : null) }
+function getCurrentUser(options = {}) { return request({ url: '/mini/me', showLoading: false, silentErrors: options.silentErrors === true }).then(data => data && data.user ? data.user : null) }
 function getOrder(id) { return request({ url: `/mini/orders/${encodeURIComponent(id)}`, showLoading: false }).then(data => data && data.order ? data : null) }
 function listCoupons() { return request({ url: '/mini/coupons', showLoading: false }).then(data => Array.isArray(data && data.items) ? data.items : []) }
 function getHomeOverview() {
@@ -111,8 +111,20 @@ function updateRiderStatus(id, action, deliveryImages) {
 }
 function getRiderWallet() { return request({ url: '/mini/rider/wallet', showLoading: false }).then(data => data || { balance: {}, records: [] }) }
 function requestWithdrawal(amount) { return request({ url: '/mini/rider/withdrawals', method: 'POST', idempotent: true, data: { amount } }).then(data => data && data.withdrawal ? data.withdrawal : null) }
+function supportsXorPayCashier() {
+  if (typeof wx === 'undefined' || typeof wx.navigateToMiniProgram !== 'function') return false
+  // This XorPay cashier currently blocks payment on iOS. Only Android opts in.
+  try {
+    const info = typeof wx.getDeviceInfo === 'function' ? wx.getDeviceInfo()
+      : typeof wx.getSystemInfoSync === 'function' ? wx.getSystemInfoSync() : null
+    return String(info && info.platform || '').trim().toLowerCase() === 'android'
+  } catch (error) {
+    return false
+  }
+}
 function getPaymentSign(orderId) {
-  return request({ url: '/mini/payment/sign', method: 'POST', data: { orderId }, idempotent: true }).then(data => {
+  return request({ url: '/mini/payment/sign', method: 'POST', data: { orderId, cashierSupported: !wechatDirectPay && supportsXorPayCashier() }, idempotent: true }).then(data => {
+    if (wechatDirectPay && (!data || (!data.jsapi && data.paymentConfirmed !== true))) throw new Error('微信支付尚未就绪')
     if (!data) return null
     if (data.qrImageUrl && !/^https:\/\//.test(data.qrImageUrl) && apiBaseUrl) {
       data.qrImageUrl = `${apiBaseUrl.replace(/\/$/, '')}/${String(data.qrImageUrl).replace(/^\//, '')}`
@@ -120,11 +132,14 @@ function getPaymentSign(orderId) {
     return data
   })
 }
+function confirmWechatPayment(orderId) {
+  return request({ url: '/mini/payment/wechat/confirm', method: 'POST', data: { orderId }, retry: 0, showLoading: false, silentErrors: true })
+}
 function submitFeedback(payload) { return request({ url: '/mini/feedback', method: 'POST', idempotent: true, data: payload || {} }).then(data => data || null) }
 function getMiniSettings(campus) {
   const query = campus && campus !== CAMPUSES[0] ? '?campus=' + encodeURIComponent(campus) : ''
   return request({ url: `/mini/settings${query}`, showLoading: false, skipAuth: true }).then(data => ({
-    reviewMode: data && typeof data.reviewMode === 'boolean' ? data.reviewMode : true,
+    newAppGuestBrowse: !!(data && data.newAppGuestBrowse === true),
     serviceStatus: data && data.serviceStatus === 'closed' ? 'closed' : 'open',
     serviceNotice: (data && typeof data.serviceNotice === 'string' ? data.serviceNotice : '') || '',
     observationHours: Math.max(1, Number(data && data.observationHours) || 24),
@@ -153,5 +168,5 @@ function listCampusChangeRequests() {
 module.exports = {
   listMyOrders, getCurrentUser, getOrder, listCoupons, getHomeOverview, redeemCoupon, createOrder, createFoodOrder, cancelOrder, confirmReceipt, reportMissing,
   applyRider, listRiderHall, acceptOrder, transferOrder, listRiderTasks, updateRiderStatus, getRiderWallet, requestWithdrawal,
-  getPaymentSign, submitFeedback, getMiniSettings, updateRiderEmail, submitCampusChange, listCampusChangeRequests
+  getPaymentSign, confirmWechatPayment, submitFeedback, getMiniSettings, updateRiderEmail, submitCampusChange, listCampusChangeRequests
 }

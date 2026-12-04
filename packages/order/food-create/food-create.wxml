@@ -100,8 +100,8 @@
   <view class="submit-button {{canSubmit ? '' : 'submit-incomplete'}}" hover-class="button-pressed" bindtap="submit">提交下单</view>
 </view>
 
-<view wx:if="{{!notAvailable && !reviewMode}}" class="coupon-mask {{showCouponSheet ? 'show' : ''}}" catchtap="closeCouponSheet" catchtouchmove="noop"></view>
-<view wx:if="{{!notAvailable && !reviewMode}}" class="coupon-sheet {{showCouponSheet ? 'show' : ''}}" catchtap="noop">
+<view wx:if="{{!notAvailable}}" class="coupon-mask {{showCouponSheet ? 'show' : ''}}" catchtap="closeCouponSheet" catchtouchmove="noop"></view>
+<view wx:if="{{!notAvailable}}" class="coupon-sheet {{showCouponSheet ? 'show' : ''}}" catchtap="noop">
   <view class="coupon-sheet-head"><view><view>选择优惠券</view><text>系统已优先选择本单优惠最多的券</text></view><view class="coupon-close" bindtap="closeCouponSheet">×</view></view>
   <scroll-view class="coupon-sheet-list" scroll-y="true">
     <view wx:if="{{couponOptions.length}}">
@@ -116,13 +116,13 @@
   </scroll-view>
 </view>
 
-<view wx:if="{{!notAvailable && !reviewMode}}" class="pay-qr-mask {{showPayQr ? 'show' : ''}}" catchtap="closePayQr" catchtouchmove="noop"></view>
-<view wx:if="{{!notAvailable && !reviewMode}}" class="pay-qr-modal {{showPayQr ? 'show' : ''}}">
+<view wx:if="{{!notAvailable}}" class="pay-qr-mask {{showPayQr ? 'show' : ''}}" catchtap="closePayQr" catchtouchmove="noop"></view>
+<view wx:if="{{!notAvailable}}" class="pay-qr-modal {{showPayQr ? 'show' : ''}}">
   <view class="qr-card">
     <view class="qr-title">微信扫码支付</view>
     <view class="qr-price">¥{{orderPayableText}}</view>
     <image class="qr-image" src="{{payQrImage}}" mode="aspectFit" show-menu-by-longpress="{{true}}" bindtap="previewPayQr" />
-    <view class="qr-tip">由于个体工商证还没下来，暂时只能扫码支付</view>
+    <view class="qr-tip">请使用微信扫一扫付款</view>
     <view class="qr-tip">长按二维码保存图片 → 退出小程序扫码 → 支付后返回</view>
     <view class="qr-tip">支付成功后本页会自动确认</view>
     <button class="qr-done-btn" bindtap="closePayQr">我已支付完成</button>

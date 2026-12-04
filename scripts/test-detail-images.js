@@ -21,7 +21,7 @@ function deferred() {
   return { promise, resolve, reject }
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
-function harness({ reviewMode = false, role = 'rider' } = {}) {
+function harness({ role = 'rider' } = {}) {
   let definition, cached = null, requestCount = 0, now = Date.now()
   let serverOrder = {
     id: 'IMAGE-TEST', status: 'accepted', accepted: true, campus: 'shipai',
@@ -43,7 +43,7 @@ function harness({ reviewMode = false, role = 'rider' } = {}) {
     '../config/index': { apiBaseUrl: 'https://example.invalid' }, './session': { getAccessToken: () => token }
   }, { wx })
   const store = {
-    getSettings: () => ({ reviewMode, observationHours: 24 }), getOrder: () => cached,
+    getSettings: () => ({ observationHours: 24 }), getOrder: () => cached,
     getOrders: () => cached ? [cached] : [], saveOrders(orders) { cached = orders[0] || null }
   }
   class TestDate extends Date { static now() { return now } }
@@ -194,23 +194,19 @@ async function testStaleLoadsAndPrivacy() {
   await expired.page.refresh()
   assert.equal(expired.downloads.length, 0, 'Already-expired rider details must never download images')
 }
-async function testEmptyAndReview() {
+async function testEmpty() {
   const empty = harness()
   empty.setOrder({ screenshots: [], deliveryImages: [] }); await empty.page.refresh()
   assert.equal(empty.page.data.failedScreenshotCount, 0)
   assert.equal(empty.page.data.failedDeliveryCount, 0)
   assert.equal(empty.page.retryImages(), undefined)
-  const review = harness({ reviewMode: true })
-  const task = review.page.refresh(); await tick(); review.finish(0, 0); await task
-  assert.equal(review.page.retryImages(), undefined, 'No new retry action in review mode')
-  assert.equal(review.requests, 1)
 }
 async function main() {
   await testFailureAndRetry()
   await testPartialSuccessAndSourceChanges()
   await testPermissionAndNetworkFailures()
   await testStaleLoadsAndPrivacy()
-  await testEmptyAndReview()
-  console.log('Order image retries passed: partial failures, cached successes, permissions, stale responses, privacy expiry and review guards')
+  await testEmpty()
+  console.log('Order image retries passed: partial failures, cached successes, permissions, stale responses, privacy expiry')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

@@ -1,7 +1,8 @@
 const { pool, transaction } = require('./db')
 const { HttpError } = require('./http')
 const { centsToMoney, moneyToCents } = require('./payment-money')
-const { refundOrder } = require('./xorpay')
+const { LEGACY_PAYMENT_ACCOUNT, refundOrder } = require('./xorpay')
+const wechatPay = require('./wechat-pay')
 const { skipUrgentOrderAlert } = require('./urgent-alert-queue')
 
 const RETRYABLE_PROVIDER_STATUSES = new Set(['alipay_api_error', 'wechat_api_error', 'wxpay_api_error'])
@@ -66,7 +67,7 @@ async function ensureRefundRecord(connection, input) {
   if (!orderId || !Number.isSafeInteger(amountCents) || amountCents <= 0) return null
 
   const initialStatus = aoid ? 'pending' : 'manual_review'
-  const initialError = aoid ? '' : '订单已有实付金额，但缺少 XorPay 平台订单号'
+  const initialError = aoid ? '' : '订单已有实付金额，但缺少支付渠道交易号'
   await connection.execute(
     `INSERT INTO order_refunds
        (order_id, payment_aoid, amount, reason, status, attempts, last_error,
@@ -224,7 +225,14 @@ async function processRefundByOrderId(orderId) {
   const refund = await claimRefundByOrderId(orderId)
   if (!refund) return mapRefund(await findRefund(pool, orderId))
   try {
-    const result = await refundOrder(refund.payment_aoid, centsToMoney(moneyToCents(refund.amount)))
+    // 退款归属订单首次选定的收款账号，不使用当前新单的默认账号。
+    const [orders] = await pool.execute('SELECT payment_account, payment_method, payment_merchant_id, paid_amount FROM orders WHERE id = ? LIMIT 1', [refund.order_id])
+    if (!orders[0]) return finishRefundAttempt(refund, 'manual_review', '找不到原订单，无法确认退款账号')
+    const account = orders[0].payment_account ?? LEGACY_PAYMENT_ACCOUNT
+    if (account === wechatPay.ACCOUNT || orders[0].payment_method === wechatPay.METHOD) {
+      return processWechatRefund(refund, orders[0])
+    }
+    const result = await refundOrder(refund.payment_aoid, centsToMoney(moneyToCents(refund.amount)), account)
     if (result && result.status === 'ok') {
       console.log(JSON.stringify({ level: 'info', message: 'xorpay refund success', order_id: orderId, refund_id: refund.id }))
       return finishRefundAttempt(refund, 'succeeded', '')
@@ -242,6 +250,24 @@ async function processRefundByOrderId(orderId) {
   } catch (error) {
     console.error(JSON.stringify({ level: 'error', message: 'xorpay refund ambiguous', order_id: orderId, refund_id: refund.id, error: error.message }))
     return finishRefundAttempt(refund, 'manual_review', `退款请求结果不确定：${error.message}`)
+  }
+}
+
+async function processWechatRefund(refund, order) {
+  const cents = moneyToCents(refund.amount), total = moneyToCents(order.paid_amount)
+  if (order.payment_account !== wechatPay.ACCOUNT || order.payment_method !== wechatPay.METHOD ||
+      !wechatPay.ready || order.payment_merchant_id !== wechatPay.merchantId || !Number.isSafeInteger(cents) ||
+      cents <= 0 || !Number.isSafeInteger(total) || cents > total) {
+    return finishRefundAttempt(refund, 'manual_review', '微信退款商户或金额不匹配')
+  }
+  try {
+    const status = await wechatPay.refundPayment({ orderId: refund.order_id, transactionId: refund.payment_aoid, cents, total, attempt: Number(refund.attempts) })
+    if (status === 'SUCCESS') return finishRefundAttempt(refund, 'succeeded', '')
+    if (status === 'PROCESSING' && Number(refund.attempts) < 12) return finishRefundAttempt(refund, 'retryable', '微信退款处理中，等待查询', 300)
+    return finishRefundAttempt(refund, 'manual_review', '微信退款未确认成功，请在商户平台核实')
+  } catch {
+    if (Number(refund.attempts) < 12) return finishRefundAttempt(refund, 'retryable', '微信退款结果暂未确认，等待查询', 300)
+    return finishRefundAttempt(refund, 'manual_review', '微信退款结果需人工核对')
   }
 }
 

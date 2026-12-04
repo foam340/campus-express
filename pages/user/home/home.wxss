@@ -10,6 +10,11 @@
   background: var(--color-bg);
 }
 
+.guest-guide { padding: 28rpx; }
+.guest-guide .address { line-height: 1.6; }
+.guest-guide-links { display: flex; flex-wrap: wrap; gap: 12rpx 24rpx; margin-top: 14rpx; }
+.guest-guide-links .all-link { padding: 12rpx 0; }
+
 /* ---------- 顶部问候 ---------- */
 .top-row {
   display: flex;
@@ -45,7 +50,8 @@
   border-bottom: 2rpx solid var(--color-primary);
   padding-bottom: 2rpx;
 }
-/* 时间窗：暖橙浅底胶囊，文案原样不动 */
+.home-address { min-height: 1.4em; line-height: 1.4; }
+/* 时间窗：沿用首页的服务胶囊。 */
 .service-pill {
   flex: none;
   padding: 10rpx 18rpx;
@@ -133,6 +139,8 @@
   font-weight: 800;
 }
 .hero-action text { margin-left: 16rpx; }
+.hero-action-pending { background: var(--color-primary-soft); }
+.hero-arrow-pending { visibility: hidden; }
 
 /* ---------- 区块标题 ---------- */
 .section-head { margin: 46rpx 4rpx 20rpx; }
@@ -251,28 +259,6 @@
 .empty-card .muted { margin-top: 10rpx; line-height: 1.5; }
 
 /* ---------- 安全提示 ---------- */
-.notice-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 20rpx;
-  margin-top: 24rpx;
-  padding: 26rpx;
-  border-radius: 26rpx;
-  background: var(--color-surface);
-  border: var(--border-ink-width) solid var(--color-ink);
-}
-.notice-icon {
-  flex: none;
-  width: 44rpx;
-  height: 44rpx;
-  line-height: 44rpx;
-  text-align: center;
-  border-radius: 50%;
-  background: var(--color-primary-soft);
-  color: var(--color-primary-deep);
-  font-weight: 900;
-  font-size: 24rpx;
-}
 
 /* ---------- 暂停服务 ---------- */
 .service-closed-banner {

@@ -3,6 +3,7 @@ const store = require('../../../utils/store')
 const validators = require('../../../utils/validators')
 const miniAuth = require('../../../utils/mini-auth')
 const modeStore = require('../../../utils/mode')
+const { wechatDirectPay } = require('../../../config/index')
 const { ROUTES, DORM_BUILDINGS, DORM_BUILDING_LABELS, CAMPUSES, CAMPUS_LABELS, getDormBuildings, getDormBuildingLabels, getCampusConfig } = require('../../../config/constants')
 
 createPage({
@@ -13,7 +14,7 @@ createPage({
     agreed: false,
     submitting: false,
     authenticating: true,
-    reviewMode: true,
+    canBrowse: false,
     buildings: DORM_BUILDINGS,
     buildingLabels: DORM_BUILDING_LABELS,
     buildingIndex: 0,
@@ -23,7 +24,10 @@ createPage({
     campus: '',
     roomRule: 'numeric'
   },
-  onLoad() {
+  onLoad(query = {}) {
+    this.next = wechatDirectPay ? String(query.next || '') : ''
+    const app = getApp()
+    this.setData({ canBrowse: !!(wechatDirectPay && app && app.guestBrowseEnabled) })
     this.form = { name:'', phone:'', room:'', address:'' }
     // 预填已缓存用户的校区：老用户重新注册时默认显示自己的校区，避免被默认「南海」误改
     const cachedUser = store.getUser()
@@ -38,13 +42,11 @@ createPage({
         roomRule: getCampusConfig(cachedUser.campus).roomRule
       })
     }
-    this.setData({ reviewMode: store.getSettings().reviewMode !== false })
-    const app = getApp()
     const authentication = app && app.authReady ? app.authReady : miniAuth.bootstrap(null)
-    Promise.resolve(authentication).then(result => {
-      this.setData({ reviewMode: store.getSettings().reviewMode !== false })
+    Promise.resolve(authentication).then(async result => {
       if (result && result.registered && result.user) {
         const user = store.completeRegistration(result.user)
+        if (this.next) return this.finishEntry(user)
         // 冷启动落点跟随上次模式：骑手且资格仍有效则直接回骑手大厅，否则回用户首页。
         // result.user 来自 /mini/auth/login，riderApproved 是服务端最新值，被撤资格的骑手此处为 false。
         const resumeRider = modeStore.getMode() === 'rider' && !!(user && user.riderApproved)
@@ -52,9 +54,25 @@ createPage({
         wx.switchTab({ url: resumeRider ? ROUTES.riderHall : ROUTES.home })
         return
       }
+      if (wechatDirectPay && app && result?.registered === false) {
+        await app.entryReady
+        if (!this.next && app.guestBrowseEnabled) return this.returnToBrowse()
+        this.setData({ canBrowse: !!app.guestBrowseEnabled })
+      }
       this.setData({ authenticating:false })
-    }).catch(() => this.setData({ authenticating:false, reviewMode:store.getSettings().reviewMode !== false }))
+    }).catch(() => this.setData({ authenticating:false }))
   },
+  finishEntry(user) {
+    modeStore.setMode('user')
+    const next = this.next
+    if (next === 'orders') return wx.switchTab({ url: ROUTES.orders })
+    if (next === 'profile') return wx.switchTab({ url: ROUTES.profile })
+    if (next === 'express') return wx.redirectTo({ url: ROUTES.createOrder })
+    if (next === 'food' && user.campus === 'nanhai') return wx.redirectTo({ url: ROUTES.foodCreate })
+    if (next === 'rider') return wx.redirectTo({ url: ROUTES.riderApply })
+    return wx.switchTab({ url: ROUTES.home })
+  },
+  returnToBrowse() { wx.switchTab({ url: ROUTES.home }) },
   inputName(event) { this.form.name = String(event.detail.value || '') },
   inputPhone(event) { this.form.phone = String(event.detail.value || '') },
   inputRoom(event) { this.form.room = String(event.detail.value || '') },
@@ -73,7 +91,7 @@ createPage({
     })
   },
   promptCampusSelection() {
-    if (this.data.reviewMode || this.data.submitting || this.data.authenticating) return
+    if (this.data.submitting || this.data.authenticating) return
     wx.showActionSheet({
       itemList: CAMPUS_LABELS,
       success: result => {
@@ -87,12 +105,16 @@ createPage({
   toggleAgree() { this.setData({ agreed:!this.data.agreed }) },
   noop() {},
   showRulesTip() { wx.showToast({ title: '请在「我的」中查看服务规则与隐私说明', icon: 'none', duration: 2000 }) },
+  showPrivacy() {
+    if (wechatDirectPay && typeof wx.openPrivacyContract === 'function') {
+      wx.openPrivacyContract({ fail: () => wx.showToast({ title: '隐私指引暂时无法打开', icon: 'none' }) })
+    } else this.showRulesTip()
+  },
   enter() {
     if (this.data.submitting || this.data.authenticating) return
     const campus = this.data.campuses[this.data.campusIndex] || ''
     if (!campus) {
-      if (this.data.reviewMode === false) this.promptCampusSelection()
-      else wx.showToast({ title: '请选择校区', icon: 'none' })
+      this.promptCampusSelection()
       return
     }
     const profile = {
@@ -111,8 +133,7 @@ createPage({
       const user = store.completeRegistration(result && result.user ? result.user : profile)
       if (!user) throw new Error('registration failed')
       this.setData({ submitting:false })
-      modeStore.setMode('user')
-      wx.switchTab({ url:ROUTES.home })
+      this.finishEntry(user)
     }).catch(error => {
       this.setData({ submitting:false })
       wx.showToast({ title:String(error && error.message || '注册失败，请重试').slice(0,20), icon:'none' })

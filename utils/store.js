@@ -10,9 +10,6 @@ let initialized = false
 let cachedUser
 let cachedOrders
 let cachedSettings
-// 审核展示是全局状态；不允许某个校区的旧缓存解除审核展示。
-let remoteReviewMode
-let reviewModeRefreshing = false
 let cachedRegistrationComplete
 const MIGRATED_SETTING_KEYS = [
   'pricingVersion',
@@ -176,27 +173,11 @@ function saveOrders(orders) {
 
 function getOrder(id) { return typeof id === 'string' ? getOrders().find(item => item.id === id) || null : null }
 
-// 正在刷新不代表审核已开启；同一会话保持已确认的模式，避免正常页面来回闪动。
-// 冷启动尚无远程结果时仍使用审核兜底，不信任持久化的 false。
-function currentReviewMode() { return remoteReviewMode !== false }
-
-function publishReviewMode() {
-  const reviewMode = currentReviewMode()
-  if (cachedSettings && cachedSettings.data.reviewMode !== reviewMode) {
-    cachedSettings.data = Object.assign({}, cachedSettings.data, { reviewMode })
-  }
-  state.setState(Object.assign({ reviewMode, reviewModeChecking: reviewModeRefreshing }, cachedSettings ? { settings: cachedSettings.data } : {}))
-}
-
-function beginReviewModeRefresh() {
-  reviewModeRefreshing = true
-  publishReviewMode()
-}
-
-function finishReviewModeRefresh(value) {
-  if (typeof value === 'boolean') remoteReviewMode = value
-  reviewModeRefreshing = false
-  publishReviewMode()
+function normalizeSettings(settings) {
+  const normalized = Object.assign({}, DEFAULT_SETTINGS, settings && typeof settings === 'object' ? settings : {})
+  // Discard the retired flag from cached settings and pre-upgrade API responses.
+  delete normalized.reviewMode
+  return normalized
 }
 
 function getSettings(campus) {
@@ -204,7 +185,7 @@ function getSettings(campus) {
   const keyCampus = String(campus || currentCampus()).trim() || 'nanhai'
   if (typeof cachedSettings === 'undefined' || cachedSettings.campus !== keyCampus) {
     const stored = wx.getStorageSync(settingsStorageKey(keyCampus))
-    cachedSettings = { campus: keyCampus, data: Object.assign({}, DEFAULT_SETTINGS, stored && typeof stored === 'object' ? stored : {}, { reviewMode: currentReviewMode() }) }
+    cachedSettings = { campus: keyCampus, data: normalizeSettings(stored) }
     state.setState({ settings: cachedSettings.data })
     preload.primeSettings(cachedSettings.data)
   }
@@ -215,19 +196,11 @@ function setSettings(settings, campus) {
   ensureDemoData()
   const keyCampus = String(campus || currentCampus()).trim() || 'nanhai'
   const current = getSettings(keyCampus)
-  // 首页会在弱网时返回旧缓存，下单页设置也可能晚到；这些附带结果不能改变全局模式。
-  // 只有 app.refreshSettings 调用 finishReviewModeRefresh 后才能确认展示模式。
-  const normalized = Object.assign(
-    {},
-    DEFAULT_SETTINGS,
-    current && typeof current === 'object' ? current : {},
-    settings && typeof settings === 'object' ? settings : {},
-    { reviewMode: currentReviewMode() }
-  )
+  const normalized = normalizeSettings(Object.assign({}, current, settings))
   if (sameValue(current, normalized)) return current
   wx.setStorageSync(settingsStorageKey(keyCampus), normalized)
   cachedSettings = { campus: keyCampus, data: normalized }
-  state.setState({ settings: normalized, reviewMode: normalized.reviewMode })
+  state.setState({ settings: normalized })
   preload.primeSettings(normalized)
   return normalized
 }
@@ -244,4 +217,4 @@ function clearAccountData() {
   state.setState({ user: null })
 }
 
-module.exports = { ensureDemoData, getUser, setUser, isRegistrationComplete, completeRegistration, getOrders, saveOrders, getOrder, getSettings, setSettings, beginReviewModeRefresh, finishReviewModeRefresh, clearAccountData }
+module.exports = { ensureDemoData, getUser, setUser, isRegistrationComplete, completeRegistration, getOrders, saveOrders, getOrder, getSettings, setSettings, clearAccountData }

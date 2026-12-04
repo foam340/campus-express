@@ -5,17 +5,13 @@ const { isPhone } = require('../../../utils/validators')
 const orderApi = require('../../../utils/order-api')
 const { RIDER_RULES_VERSION, RIDER_RULE_SECTIONS } = require('../../../config/rider-rules')
 const modeStore = require('../../../utils/mode')
+const { wechatDirectPay } = require('../../../config/index')
 
-// 审核展示不呈现财务条款；正常模式继续使用完整的原版规则。
-const REVIEW_RULE_SECTIONS = RIDER_RULE_SECTIONS.filter(section => !/费用|结算|收入/.test(section.title)).map(section => ({
-  title: section.title,
-  items: section.items.filter(rule => !/[¥￥]|\d+(?:\.\d+)?\s*元/.test(rule))
-}))
 
 createPage({
   data: {
     user: {}, agreed: false, wechatAdded: false, ruleRead: false, rulesVisible: false, rulesReachedBottom: false,
-    rulesVersion: RIDER_RULES_VERSION, ruleSections: RIDER_RULE_SECTIONS, reviewRuleSections: REVIEW_RULE_SECTIONS, adminWechat: '', qr: '/packages/account/assets/admin-wechat.jpg',
+    rulesVersion: RIDER_RULES_VERSION, ruleSections: RIDER_RULE_SECTIONS, adminWechat: '', qr: '/packages/account/assets/admin-wechat.jpg',
     gender: '', genderLabels: ['男', '女']
   },
   onLoad() {
@@ -26,6 +22,17 @@ createPage({
     const campus = (user || {}).campus || 'nanhai'
     const service = CAMPUS_SERVICE[campus] || CAMPUS_SERVICE.nanhai
     this.setData({ user, adminWechat: service.wechat, qr: service.qr })
+  },
+  onShow() {
+    if (!wechatDirectPay) return
+    const userId = store.getUser()?.id
+    if (!userId) return
+    return orderApi.getCurrentUser({ silentErrors: true }).then(remote => {
+      const current = store.getUser()
+      if (remote?.id !== userId || current?.id !== userId) return
+      const user = store.setUser(Object.assign({}, current, remote))
+      this.setData({ user })
+    }).catch(() => {})
   },
   toggleAgreed() {
     if (!this.data.agreed && !this.data.ruleRead) { this.showRules(); return }

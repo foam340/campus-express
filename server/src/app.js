@@ -16,6 +16,7 @@ const { cleanupCancelledOrders, cleanupOrphanUploads } = require('./order-cleanu
 const { resolveIdempotencyTable, cleanupExpiredIdempotencyKeys } = require('./idempotency')
 const { URGENT_ALERT_SCAN_INTERVAL_MS } = require('./urgent-alert-rules')
 const { NEW_ORDER_RIDER_SCAN_INTERVAL_MS, processNewOrderRiderEmails } = require('./rider-notify')
+const { scheduleRiderDailyReminders } = require('./rider-daily-reminder')
 
 const app = express()
 app.disable('x-powered-by')
@@ -46,7 +47,9 @@ app.use(rateLimit({
   legacyHeaders: false,
   message: { code: 'RATE_LIMITED', message: '请求过于频繁，请稍后重试' }
 }))
-app.use(express.json({ limit: '1mb', strict: true }))
+app.use(express.json({ limit: '1mb', strict: true, verify(request, response, raw) {
+  if (request.method === 'POST' && request.originalUrl.split('?', 1)[0] === '/mini/payment/wechat/notify') request.wechatPayRawBody = raw
+} }))
 app.use(express.urlencoded({ extended: true }))
 
 app.get('/health', asyncRoute(async (request, response) => {
@@ -134,6 +137,7 @@ function scheduleRefundSweep() {
   setTimeout(async () => {
     try {
       await runRefundSweep()
+      await paymentRoutes.closeCancelledWechatPayments()
     } catch (error) {
       console.error(JSON.stringify({ level: 'error', message: 'refund sweep failed', error: error.message }))
     }
@@ -168,6 +172,9 @@ function scheduleRiderNotifySweep() {
   }, NEW_ORDER_RIDER_SCAN_INTERVAL_MS)
 }
 if (config.urgentEmail.enabled) scheduleRiderNotifySweep()
+
+// 每晚北京时间 21:00，按骑手合并提醒未送达任务；独立记录保证每天每人最多一封。
+scheduleRiderDailyReminders()
 
 // 24 小时一轮的定期清理。首次启动后 60 秒执行，之后每 24 小时一次。
 // 三件事互不依赖，各自 try 住，免得一个失败把另外两个带停：

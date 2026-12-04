@@ -104,12 +104,10 @@ export const adminApi = {
   updateOperational(data) {
     return request({ url: '/admin/settings/operational', method: 'PUT', idempotent: true, data })
   },
+  updateGuestBrowse(enabled) {
+    return request({ url: '/admin/settings/guest-browse', method: 'PUT', idempotent: true, data: { enabled } })
+  },
   updateServiceStatus(data) {
     return request({ url: '/admin/settings/service-status', method: 'PUT', idempotent: true, data })
-  },
-  // 审核模式是独立开关，不走 PUT /settings。该路由没有幂等中间件，所以带上的 Idempotency-Key 服务端会忽略；
-  // 这里写 idempotent:true 是为了拿到网络失败重试，且与文件内其他 POST 写法一致。
-  setReviewMode(enabled) {
-    return request({ url: '/admin/settings/review-mode', method: 'POST', idempotent: true, data: { enabled } })
   }
 }

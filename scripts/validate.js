@@ -64,18 +64,6 @@ for (const file of ['components', 'custom-tab-bar'].flatMap(item => walk(path.jo
   const code = fs.readFileSync(file, 'utf8')
   if (forbiddenComponentTagSelector.test(code)) errors.push(`Tag selector is not allowed in component WXSS: ${path.relative(root, file)}`)
 }
-const reviewModeIncomeGuards = [
-  ['packages/order/detail/detail.wxml', "role==='rider' && !reviewMode"],
-  ['components/order-list-item/order-list-item.wxml', 'wx:if="{{!reviewMode}}"'],
-  ['pages/rider/hall/hall.wxml', 'review-mode="{{reviewMode}}"'],
-  ['pages/rider/hall/hall.js', "this.data.reviewMode ? ''"],
-  ['packages/account/wallet/wallet.wxml', 'wx:if="{{!reviewMode}}"'],
-  ['packages/account/coupons/coupons.wxml', 'wx:if="{{!reviewMode}}"']
-]
-for (const [relative, guard] of reviewModeIncomeGuards) {
-  const code = fs.readFileSync(path.join(root, relative), 'utf8')
-  if (!code.includes(guard)) errors.push(`Review mode income guard missing: ${relative}`)
-}
 const profileMarkup = fs.readFileSync(path.join(root, 'pages/user/profile/profile.wxml'), 'utf8')
 if (!profileMarkup.includes("wx:if=\"{{mode==='rider' && user.riderApproved}}\" class=\"level-panel\"")) {
   errors.push('Rider level panel must only be visible in rider profile mode')
@@ -84,7 +72,7 @@ if (!profileMarkup.includes('每笔订单完成后获得10经验，收入仍需�
   errors.push('Rider experience copy must distinguish completion rewards from income settlement')
 }
 const profileCode = fs.readFileSync(path.join(root, 'pages/user/profile/profile.js'), 'utf8')
-if (!profileCode.includes("mode === 'rider' && user.riderApproved") || !profileCode.includes('orderApi.getCurrentUser()')) {
+if (!profileCode.includes("mode === 'rider' && user.riderApproved") || !profileCode.includes('orderApi.getCurrentUser(')) {
   errors.push('Rider profile must refresh current experience without exposing the level panel in user mode')
 }
 if (!profileCode.includes("mode !== 'rider'") || !profileCode.includes('PROFILE_FRESH_MS')) {
@@ -164,10 +152,6 @@ const contentSecurityCode = fs.readFileSync(path.join(root, 'utils/content-secur
 if (!contentSecurityCode.includes('Math.min(3, paths.length)') || !contentSecurityCode.includes('async function worker()')) {
   errors.push('Image security checks must retain bounded concurrency')
 }
-const authCode = fs.readFileSync(path.join(root, 'utils/mini-auth.js'), 'utf8')
-if (!authCode.includes('Promise.all([loginTask, resolveBootstrapOptions(options)])')) {
-  errors.push('Cold-start login and settings readiness must remain parallelized')
-}
 const pageManagerCode = fs.readFileSync(path.join(root, 'utils/page.js'), 'utf8')
 if (!pageManagerCode.includes('this.data.pageMetaStyle === pageMetaStyle')) {
   errors.push('Page theme application must skip unchanged setData calls')
@@ -241,31 +225,12 @@ const samplePageCode = fs.readFileSync(path.join(root, 'packages/order/sample/sa
 if (!samplePageCode.includes('<image class="sample-image"') || samplePageCode.includes('<safe-image class="sample-image"')) {
   errors.push('Static pickup sample must use the native image component inside its order subpackage')
 }
-const reviewModeRegistrationGuards = [
-  ['app.js', 'remote && remoteSettings.reviewMode === true'],
-  ['utils/mini-auth.js', 'selectBootstrapProfile(localProfile, options)'],
-  ['pages/auth/welcome/welcome.wxml', 'wx:if="{{authenticating}}"'],
-  ['config/business.js', "building: '1栋'"],
-  ['config/business.js', "room: '111'"]
-]
-for (const [relative, guard] of reviewModeRegistrationGuards) {
-  const code = fs.readFileSync(path.join(root, relative), 'utf8')
-  if (!code.includes(guard)) errors.push(`Review mode auto-registration guard missing: ${relative}`)
-}
-const reviewModeOrderSemanticsGuards = [
-  ['pages/user/home/home.wxml', "reviewMode ? '添加取件凭证，登记一条快递信息'"],
-  ['pages/user/home/home.js', 'reviewMode: nextSettings.reviewMode !== false'],
-  ['packages/order/create/create.wxml', "reviewMode ? '取件码照片仅用于本次取件核验，不对外展示'"]
-]
-for (const [relative, guard] of reviewModeOrderSemanticsGuards) {
-  const code = fs.readFileSync(path.join(root, relative), 'utf8')
-  if (!code.includes(guard)) errors.push(`Review mode order semantics missing: ${relative}`)
-}
 const authenticationRaceGuards = [
   ['utils/request.js', 'waitForAuthentication(initial)'],
   ['utils/order-api.js', "skipAuth: true"],
   ['pages/auth/welcome/welcome.js', 'Promise.resolve(authentication)'],
-  ['pages/user/home/home.js', 'then(() => this.refreshHome())']
+  ['pages/user/home/home.js', 'return this.waitForEntry(authentication)'],
+  ['pages/user/home/home.js', 'Promise.resolve(authentication).catch(() => null).then(']
 ]
 for (const [relative, guard] of authenticationRaceGuards) {
   const code = fs.readFileSync(path.join(root, relative), 'utf8')
@@ -279,7 +244,8 @@ for (const asset of assets) {
   if (size > 200 * 1024) errors.push(`Asset exceeds 200KB: ${relativeAsset} (${size} bytes)`)
   if (/\.(png|jpe?g)$/i.test(asset) && size > 50 * 1024 && !isRasterRequiredAsset) errors.push(`Large image must use WebP: ${relativeAsset}`)
   const reference = `/${relativeAsset}`
-  if (!sourceText.includes(reference)) errors.push(`Unused asset: ${reference}`)
+  // Retain the original share cover as a historical asset.
+  if (reference !== '/assets/share-cover.jpg' && !sourceText.includes(reference)) errors.push(`Unused asset: ${reference}`)
 }
 
 function bytes(files) { return files.reduce((sum,file) => sum + fs.statSync(file).size,0) }

@@ -6,39 +6,43 @@ const { HttpError } = require('./http')
 const MAX_RESPONSE_BYTES = 64 * 1024
 
 // --- access_token 缓存 ---
-let tokenCache = { value: '', expiresAt: 0 }
+const tokenCache = new Map()
 
-async function getAccessToken() {
-  if (tokenCache.value && Date.now() < tokenCache.expiresAt - 300000) {
-    return tokenCache.value
-  }
+function appCredentials(appId) {
+  if (!appId || appId === config.wechatAppId) return { appId: config.wechatAppId, secret: config.wechatAppSecret }
+  if (config.wechatNewAppId && appId === config.wechatNewAppId) return { appId, secret: config.wechatNewAppSecret }
+  throw new HttpError(400, '不支持该小程序', 'WECHAT_APP_UNSUPPORTED')
+}
+
+async function getAccessToken(appId) {
+  const credentials = appCredentials(appId)
+  const cached = tokenCache.get(credentials.appId)
+  if (cached && Date.now() < cached.expiresAt - 300000) return cached.value
   const url = new URL('https://api.weixin.qq.com/cgi-bin/token')
   url.searchParams.set('grant_type', 'client_credential')
-  url.searchParams.set('appid', config.wechatAppId)
-  url.searchParams.set('secret', config.wechatAppSecret)
+  url.searchParams.set('appid', credentials.appId)
+  url.searchParams.set('secret', credentials.secret)
 
   const result = await requestJson(url)
   if (!result.access_token) {
     throw new HttpError(502, '获取微信访问凭证失败', 'WECHAT_ACCESS_TOKEN_FAILED')
   }
-  tokenCache = {
-    value: String(result.access_token),
-    expiresAt: Date.now() + Math.min(Number(result.expires_in) || 7200, 7200) * 1000
-  }
-  return tokenCache.value
+  const value = String(result.access_token)
+  tokenCache.set(credentials.appId, { value, expiresAt: Date.now() + Math.min(Number(result.expires_in) || 7200, 7200) * 1000 })
+  return value
 }
 
 // --- 图片内容安全审核 ---
 const IMG_CHECK_MAX_BYTES = 1024 * 1024 // 微信 img_sec_check 限制 1MB
 
-function imgSecCheck(imageBuffer) {
+function imgSecCheck(imageBuffer, appId) {
   if (!Buffer.isBuffer(imageBuffer) || imageBuffer.length === 0) {
     return Promise.reject(new HttpError(400, '图片文件无效', 'IMAGE_INVALID'))
   }
   if (imageBuffer.length > IMG_CHECK_MAX_BYTES) {
     return Promise.reject(new HttpError(400, '图片过大，请压缩后重新上传', 'IMAGE_TOO_LARGE'))
   }
-  return getAccessToken().then(accessToken => {
+  return getAccessToken(appId).then(accessToken => {
     return new Promise((resolve, reject) => {
       const boundary = `----WxImgSecCheck${Date.now()}`
       const body = Buffer.concat([
@@ -124,10 +128,11 @@ function requestJson(url) {
   })
 }
 
-async function code2Session(code) {
+async function code2Session(code, appId) {
+  const credentials = appCredentials(appId)
   const url = new URL('https://api.weixin.qq.com/sns/jscode2session')
-  url.searchParams.set('appid', config.wechatAppId)
-  url.searchParams.set('secret', config.wechatAppSecret)
+  url.searchParams.set('appid', credentials.appId)
+  url.searchParams.set('secret', credentials.secret)
   url.searchParams.set('js_code', code)
   url.searchParams.set('grant_type', 'authorization_code')
 
@@ -140,10 +145,11 @@ async function code2Session(code) {
       codeInvalid ? 'WECHAT_CODE_INVALID' : 'WECHAT_LOGIN_FAILED'
     )
   }
-  if (!/^[a-zA-Z0-9_-]{16,128}$/.test(String(result.openid || ''))) {
+  if (!/^[a-zA-Z0-9_-]{16,64}$/.test(String(result.openid || ''))) {
     throw new HttpError(502, '微信登录服务未返回有效用户标识', 'WECHAT_OPENID_MISSING')
   }
   return {
+    appId: credentials.appId === config.wechatAppId ? '' : credentials.appId,
     openid: String(result.openid),
     unionid: String(result.unionid || '')
   }

@@ -12,9 +12,9 @@ const app = {
 }
 
 if (process.platform !== 'win32') {
-  app.uid = process.env.API_RUN_USER || 'campusapi'
-  app.gid = process.env.API_RUN_GROUP || 'campusapi'
-  app.interpreter = process.env.NODE_BIN || '/www/server/nodejs/v20.13.1/bin/node'
+  if (process.env.API_RUN_USER) app.uid = process.env.API_RUN_USER
+  if (process.env.API_RUN_GROUP) app.gid = process.env.API_RUN_GROUP
+  if (process.env.NODE_BIN) app.interpreter = process.env.NODE_BIN
 }
 
 module.exports = { apps: [app] }

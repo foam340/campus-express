@@ -1,7 +1,7 @@
 <page-meta page-style="{{pageMetaStyle}}" background-color="{{pageBackgroundColor}}" root-background-color="{{pageBackgroundColor}}" />
 <network-banner />
 <view class="page wallet-page">
-  <block wx:if="{{!reviewMode}}">
+  <block>
     <view class="balance-card">
     <view class="balance-label">可提现余额</view>
     <view class="balance-num"><text>¥</text>{{balance.available}}</view>
@@ -18,5 +18,4 @@
       </view>
     </view>
   </block>
-  <view wx:else class="card"><view class="section-title">功能暂未开放</view><view class="muted small">请稍后再试</view></view>
 </view>

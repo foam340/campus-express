@@ -2,6 +2,7 @@ const createPage = require('../../../utils/page')
 const store = require('../../../utils/store')
 const { checkImages } = require('../../../utils/content-security')
 const orderApi = require('../../../utils/order-api')
+const { offerCashier, offerWechatPayment, resumeCashier, suspendCashier } = require('../../../utils/xorpay-cashier')
 const { ROUTES, dormFloor, getCampusConfig } = require('../../../config/constants')
 
 // 新版逐件计价。界面报价用于即时反馈，创建订单时以后端价格快照为准。
@@ -111,13 +112,11 @@ function orderDiscount(subtotal, pricing) {
 
 createPage({
   data: {
-    reviewChecking: true,
     cards: [],
     user: {},
     hasOffCampus: true,
     stations: [],
     pickupStation: '',
-    reviewMode: true,
     urgency: 'today',
     deliveryMode: 'downstairs',
     subtotalText: '0.00',
@@ -159,35 +158,30 @@ createPage({
     const user = store.getUser() || {}
     const campusCfg = getCampusConfig(user.campus)
     const stations = (campusCfg && campusCfg.stations) || []
-    const settings = store.getSettings()
     this.setData({
       hasOffCampus: Boolean(campusCfg && campusCfg.hasOffCampus),
       scopeStations: (campusCfg && campusCfg.scopeStations) || [],
       stations,
-      pickupStation: stations.length ? stations[0].value : '',
-      reviewMode: settings.reviewMode !== false
+      pickupStation: stations.length ? stations[0].value : ''
     })
-    this.applyReviewTitle()
     this.nextItemId = 2
     this.couponMode = 'auto'
     this.manualCouponId = ''
     this.note = ''
-    this.refresh([createItem(1, 'campus')], { user, reviewChecking: false })
+    this.refresh([createItem(1, 'campus')], { user })
     this.refreshCoupons(true)
     orderApi.getMiniSettings(user.campus || 'nanhai').then(remoteSettings => {
-      const latest = store.setSettings(remoteSettings, user.campus)
+      store.setSettings(remoteSettings, user.campus)
       const pricing = normalizePricing(remoteSettings.itemPricing)
-      this.setData({ reviewMode: latest.reviewMode !== false })
-      this.applyReviewTitle()
       this.refresh(this.data.cards, { pricing })
     }).catch(() => {})
   },
+  onHide() { suspendCashier(this) },
   onShow() {
-    if (!this.data.reviewChecking) {
-      this.refresh(this.data.cards, { user: store.getUser() || {} })
-      this.refreshCoupons(false)
-      this.resumePaymentCheck()
-    }
+    this.refresh(this.data.cards, { user: store.getUser() || {} })
+    this.refreshCoupons(false)
+    this.resumePaymentCheck()
+    resumeCashier(this, orderApi.getOrder, order => this.finishPayment(order), id => this.openOrderDetail(id))
   },
   onReady() {
     this.measureScrollRange()
@@ -211,13 +205,6 @@ createPage({
         if (Math.abs(range - (Number(this.data.pageScrollRange) || 0)) > 1) this.setData({ pageScrollRange: range })
       }).exec()
     } catch (err) {}
-  },
-  applyReviewTitle() {
-    wx.setNavigationBarTitle({ title: this.data.reviewMode ? '校园快递登记' : '发布代拿订单' })
-  },
-  onReviewModeChanged() {
-    this.applyReviewTitle()
-    if (this.data.reviewMode && this.data.urgency === 'soon') this.refresh(this.data.cards, { urgency: 'today' })
   },
   refreshCoupons(force) {
     if (this.couponRefreshTask) return this.couponRefreshTask
@@ -361,7 +348,7 @@ createPage({
   previewSampleImage() { wx.navigateTo({ url: ROUTES.samplePickup }) },
   viewSizeGuide() { wx.navigateTo({ url: ROUTES.sizeGuide }) },
   /* 超大件提示里的「联系客服 ›」：与「我的」页同一条通道（客服页展示各校区管理员微信号 + 二维码） */
-  goService() { if (!this.data.reviewMode) wx.navigateTo({ url: ROUTES.service }) },
+  goService() { wx.navigateTo({ url: ROUTES.service }) },
   inputNote(event) { this.note = String(event.detail.value || '').slice(0, 100) },
   previewImage(event) {
     const card = this.data.cards.find(item => item.id === Number(event.currentTarget.dataset.id))
@@ -436,7 +423,6 @@ createPage({
   },
   selectUrgency(event) {
     const value = event.currentTarget.dataset.value
-    if (this.data.reviewMode && value === 'soon') return
     const urgency = ['today', 'soon', 'urgent'].includes(value) ? value : 'today'
     this.refresh(this.data.cards, { urgency })
   },
@@ -444,7 +430,7 @@ createPage({
     const deliveryMode = event.currentTarget.dataset.value === 'door' ? 'door' : 'downstairs'
     this.refresh(this.data.cards, { deliveryMode })
   },
-  openCouponSheet() { if (!this.data.reviewMode) this.setData({ showCouponSheet: true }) },
+  openCouponSheet() { this.setData({ showCouponSheet: true }) },
   closeCouponSheet() { this.setData({ showCouponSheet: false }) },
   selectCoupon(event) {
     const couponId = String(event.currentTarget.dataset.id || '')
@@ -472,6 +458,11 @@ createPage({
       return
     }
     const user = this.data.user || {}
+    if (user.campus === 'gqg' && /^东(?:2|二)(?:栋|号楼|号栋)?$/u.test(String(user.building || '').trim())) {
+      wx.showModal({ title: '请更新收货地址', content: '广轻工南海北区已移除东二宿舍，请重新选择宿舍楼。', confirmText: '去修改',
+        success: result => { if (result.confirm) this.editAddress() } })
+      return
+    }
     if (this.data.stations.length && !user.building) {
       wx.showToast({ title: '请先完善收货地址', icon: 'none' })
       return
@@ -482,13 +473,12 @@ createPage({
     }
     const stationLabel = (this.data.stations.find(item => item.value === this.data.pickupStation) || {}).label || ''
     const stationLine = stationLabel ? `\n取件：${stationLabel}` : ''
-    const urgencyText = this.data.reviewMode ? (this.data.urgency === 'urgent' ? '很急' : '今天取件')
-      : this.data.urgency === 'urgent' ? '很急 · 下单后1小时内'
+    const urgencyText = this.data.urgency === 'urgent' ? '很急 · 下单后1小时内'
         : this.data.urgency === 'soon' ? '稍急 · 下单后4小时内' : '今天23:00前送达'
-    const deliveryLine = this.data.deliveryMode === 'door' ? (this.data.reviewMode ? '宿舍门口' : '送到指定位置门口') : (this.data.reviewMode ? '宿舍楼下' : '送到宿舍楼下')
+    const deliveryLine = this.data.deliveryMode === 'door' ? '送到指定位置门口' : '送到宿舍楼下'
     wx.showModal({
-      title: this.data.reviewMode ? '确认提交登记' : '确认提交订单',
-      content: `${this.data.cards.length}件快递 · ${urgencyText}${stationLine}\n${deliveryLine}${this.data.reviewMode ? '' : `\n预计应付 ¥${this.data.totalText}`}`,
+      title: '确认提交订单',
+      content: `${this.data.cards.length}件快递 · ${urgencyText}${stationLine}\n${deliveryLine}\n预计应付 ¥${this.data.totalText}`,
       confirmText: '确认提交',
       success: result => {
         if (!result.confirm) return
@@ -516,7 +506,7 @@ createPage({
       this.pendingPayOrderId = order.id
       const payable = Math.max(0, Number(order.originalPrice) - Number(order.discountAmount))
       this.setData({ orderPayableText: money(payable) })
-      if (this.data.reviewMode || order.status !== 'unpaid' || payable <= 0) {
+      if (order.status !== 'unpaid' || payable <= 0) {
         this.openOrderDetail(order.id, '提交成功')
         return
       }
@@ -533,14 +523,25 @@ createPage({
     })
   },
   requestPaymentSign(orderId) {
-    if (this.data.reviewMode) return Promise.resolve()
     wx.showLoading({ title: '获取支付信息…' })
     return orderApi.getPaymentSign(orderId).then(params => {
       const app = typeof getApp === 'function' ? getApp() : null
       return Promise.resolve(app && app.settingsRefreshTask).catch(() => {}).then(() => params)
     }).then(params => {
       wx.hideLoading()
-      if (this.data.reviewMode) { this.setData({ submitting: false }); return }
+      if (params && (params.jsapi || params.paymentConfirmed)) {
+        this.setData({ submitting: false })
+        offerWechatPayment(this, params, orderId, {
+          refresh: orderApi.getOrder, confirm: orderApi.confirmWechatPayment,
+          onSettled: paid => this.finishPayment(paid), onPending: id => this.openOrderDetail(id)
+        })
+        return
+      }
+      if (params && params.cashier) {
+        this.setData({ submitting: false })
+        offerCashier(this, params, orderId, () => this.openOrderDetail(orderId))
+        return
+      }
       const qrImage = params && (params.qrImageUrl || params.qrImage)
       if (!qrImage) throw new Error('支付服务暂不可用')
       this.setData({ payQrImage: qrImage, showPayQr: true, submitting: false })
@@ -548,10 +549,9 @@ createPage({
     }).catch(() => {
       wx.hideLoading()
       this.setData({ submitting: false })
-      if (this.data.reviewMode) return null
       wx.showModal({
         title: '订单已创建',
-        content: '暂时未能加载支付二维码，请前往订单详情继续支付。',
+        content: '暂时未能获取支付信息，请前往订单详情继续支付。',
         showCancel: false,
         success: () => this.openOrderDetail(orderId)
       })
@@ -564,7 +564,7 @@ createPage({
     if (this.pendingPayOrderId) this.openOrderDetail(this.pendingPayOrderId)
   },
   previewPayQr() {
-    if (!this.data.reviewMode && this.data.payQrImage) wx.previewImage({ urls: [this.data.payQrImage] })
+    if (this.data.payQrImage) wx.previewImage({ urls: [this.data.payQrImage] })
   },
   noop() {},
   startPaymentPolling() {

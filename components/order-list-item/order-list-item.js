@@ -1,3 +1,4 @@
+const useThreeStepDelivery = require('../../config/index').wechatDirectPay === true
 const SIZE_LABEL = { small: '小件', medium: '中件', large: '大件' }
 const SIZE_ORDER = ['small', 'medium', 'large']
 
@@ -49,13 +50,13 @@ Component({
     order: { type: Object, value: {} },
     variant: { type: String, value: 'user' },
     taskCount: { type: Number, value: 0 },
-    maxTaskCount: { type: Number, value: 3 },
-    reviewMode: { type: Boolean, value: true }
+    maxTaskCount: { type: Number, value: 3 }
   },
   data: {
     sizeSummary: '',
     statusType: 'running',
     isFood: false,
+    useThreeStepDelivery,
     foodPickupTag: '',
     foodMeta: ''
   },

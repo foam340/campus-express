@@ -8,6 +8,9 @@ const requiredFiles = [
   'src/idempotency.js', 'src/validation.js', 'src/wechat.js', 'src/mini-auth.js', 'src/uploads.js', 'src/admin-attachments.js', 'src/business-rules.js', 'src/item-pricing.js', 'src/campus-change.js',
   'src/order-privacy.js', 'src/payment-money.js', 'src/payment-refunds.js', 'src/refund-sweep.js', 'src/rider-level.js', 'src/xorpay.js',
   'src/urgent-email.js', 'src/urgent-alert-rules.js', 'src/urgent-alert-queue.js', 'src/urgent-alert-sweep.js',
+  'src/rider-daily-reminder.js', 'sql/migrations/20261120_01_rider_daily_reminders.sql',
+  'sql/migrations/20261201_01_xorpay_payment_account.sql',
+  'src/wechat-pay.js', 'sql/migrations/20261204_01_wechat_direct_payment.sql', 'sql/migrations/20261204_02_mini_wechat_account_links.sql', 'sql/migrations/20261204_03_rider_application_phone_namespace.sql', 'sql/migrations/20261204_04_rider_experience_retention.sql', 'sql/migrations/20261204_05_guest_browse.sql',
   'src/routes/auth.js', 'src/routes/admin.js', 'src/routes/mini.js', 'src/routes/payments.js',
   'scripts/create-admin.js', 'scripts/security-regression.js', 'scripts/verify-admin-attachments.js', 'scripts/verify-urgent-email.js', 'sql/schema.sql', 'sql/migrations/20260714_01_mini_auth.sql', 'sql/migrations/20260715_01_order_sync.sql', 'sql/migrations/20260715_02_order_actions.sql', 'sql/migrations/20260715_03_rider_settlement.sql',
   'sql/migrations/20260826_01_order_deadline.sql',
@@ -54,13 +57,13 @@ const lockedIpAddress = packageLock.packages && packageLock.packages['node_modul
 if (!lockedIpAddress || lockedIpAddress.version !== '10.5.0') throw new Error('ip-address 安全版本未锁定')
 
 const schema = fs.readFileSync(path.join(root, 'sql/schema.sql'), 'utf8')
-for (const table of ['users', 'admin_users', 'orders', 'order_notifications', 'order_refunds', 'riders', 'rider_experience_events', 'after_sales', 'withdrawals', 'platform_settings', 'admin_audit_logs', 'idempotency_keys']) {
+for (const table of ['users', 'admin_users', 'orders', 'order_notifications', 'order_refunds', 'riders', 'rider_daily_reminders', 'rider_experience_events', 'after_sales', 'withdrawals', 'platform_settings', 'admin_audit_logs', 'idempotency_keys']) {
   if (!new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\s*\\(`).test(schema)) throw new Error(`数据库表未定义：${table}`)
 }
 for (const riderLevelSchema of ['experience_points', 'rider_experience_started_at', 'uk_rider_experience_order_type']) {
   if (!schema.includes(riderLevelSchema)) throw new Error(`骑手等级结构缺失：${riderLevelSchema}`)
 }
-for (const requiredOrderSchema of ['deadline_at', 'payment_aoid', 'payment_expires_at', 'idx_orders_status_deadline', "'unpaid'"]) {
+for (const requiredOrderSchema of ['deadline_at', 'payment_aoid', 'payment_account', 'payment_method', 'payment_expires_at', 'idx_orders_status_deadline', "'unpaid'"]) {
   if (!schema.includes(requiredOrderSchema)) throw new Error(`订单表缺少结构：${requiredOrderSchema}`)
 }
 for (const itemizedSchema of ['pricing_model', 'pricing_version', 'building_fee', 'item_details_json', 'item_pricing_version', 'item_small_campus_price', 'item_large_off_campus_price', 'item_building_9_fee', 'item_upper_floor_door_fee', 'bundle_tier0_discount', 'bundle_tier2_discount']) {
@@ -139,8 +142,8 @@ const urgentEmailVerify = fs.readFileSync(path.join(root, 'scripts/verify-urgent
 if (!urgentAlertRules.includes('10 * 60 * 1000') || !urgentAlertRules.includes('URGENT_ALERT_DELAY_MINUTES = 30')) {
   throw new Error('很急订单提醒必须等待30分钟，并每10分钟扫描一次')
 }
-if ((urgentAlertQueue.match(/if \(!config\.urgentEmail\.enabled\) return false/g) || []).length < 2 || !urgentAlertQueue.includes("settings.review_mode = 0") || !urgentAlertQueue.includes("o.urgency = 'urgent'") || !urgentAlertQueue.includes("o.status = 'waiting'") || !urgentAlertQueue.includes('o.paid_amount > 0 OR o.original_price - o.coupon_discount <= 0')) {
-  throw new Error('邮件任务入队必须排除审核模式，并限定已完成支付环节的很急待接单订单')
+if ((urgentAlertQueue.match(/if \(!config\.urgentEmail\.enabled\) return false/g) || []).length < 2 || !urgentAlertQueue.includes("o.urgency = 'urgent'") || !urgentAlertQueue.includes("o.status = 'waiting'") || !urgentAlertQueue.includes('o.paid_amount > 0 OR o.original_price - o.coupon_discount <= 0')) {
+  throw new Error('邮件任务入队必须限定已完成支付环节的很急待接单订单')
 }
 if (!urgentAlertSweep.includes("status = 'unknown'") || !urgentAlertSweep.includes('不自动重试')) {
   throw new Error('邮件未知结果必须禁止盲目重试')
@@ -203,7 +206,7 @@ for (const [key, placeholder] of [
 if (fs.existsSync(path.join(root, '.env')) && process.env.ALLOW_PRODUCTION_ENV_FILE !== 'true') {
   throw new Error('代码目录中不应打包真实 .env 文件；生产服务器自检需显式设置 ALLOW_PRODUCTION_ENV_FILE=true')
 }
-if (!exampleEnv.includes('UPLOAD_DIR=/www/services/campus-express-api/uploads')) throw new Error('.env.example 的生产上传目录必须与现网真身一致')
+if (!/^UPLOAD_DIR=\.\/uploads$/m.test(exampleEnv)) throw new Error('.env.example 应使用示例上传目录 ./uploads')
 if (/^URGENT_EMAIL_TO=(?!REPLACE_WITH_)[^\r\n]+@/m.test(exampleEnv)) throw new Error('.env.example 不得写入真实提醒邮箱')
 for (const obsoleteKey of ['URGENT_SMS_', 'ALIBABA_CLOUD_', 'ALIYUN_SMS_']) {
   if (exampleEnv.includes(obsoleteKey)) throw new Error(`.env.example 仍包含已废弃的短信配置：${obsoleteKey}`)

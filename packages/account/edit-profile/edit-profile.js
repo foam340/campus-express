@@ -20,9 +20,9 @@ createPage({
   inputAddress(event) { this.form.address = String(event.detail.value || '') },
   chooseBuilding(event) {
     const selectedIndex = Number(event.detail.value) || 0
-    const buildingIndex = this.data.reviewMode ? selectedIndex : selectedIndex - 1
+    const buildingIndex = selectedIndex - 1
     this.form.building = this.data.buildings[buildingIndex] || ''
-    this.setData({ buildingIndex:Math.max(0,buildingIndex), normalBuildingIndex:this.data.reviewMode ? buildingIndex + 1 : selectedIndex, buildingSelected:Boolean(this.form.building), 'user.building':this.form.building })
+    this.setData({ buildingIndex:Math.max(0,buildingIndex), normalBuildingIndex:selectedIndex, buildingSelected:Boolean(this.form.building), 'user.building':this.form.building })
   },
   save() {
     if (this.data.saving) return

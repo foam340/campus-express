@@ -155,7 +155,7 @@ function request(rawOptions) {
       wx.showToast({ title: '服务暂不可用，已展示缓存', icon: 'none' })
       return cached
     }
-    reportError(error, `request:${source.url || ''}`, { userMessage: source.errorMessage || '服务开小差了，请稍后重试' })
+    if (!source.silentErrors) reportError(error, `request:${source.url || ''}`, { userMessage: source.errorMessage || '服务开小差了，请稍后重试' })
     throw error
   }).finally(() => {
     if (initial.showLoading) hideLoading()

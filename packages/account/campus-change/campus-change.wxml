@@ -1,7 +1,7 @@
 <page-meta page-style="{{pageMetaStyle}}" background-color="{{pageBackgroundColor}}" root-background-color="{{pageBackgroundColor}}" />
 <network-banner />
 <view class="page campus-change-page">
-  <view wx:if="{{!reviewMode}}" class="card">
+  <view class="card">
     <view class="campus-tip">有进行中的订单时暂不能切换校区；切换成功后需重新填写新校区的收货地址。</view>
   </view>
 
@@ -16,13 +16,8 @@
         <text>{{currentCampus===item?'当前校区':(targetCampus===item?'已选择':'点击选择')}}</text>
       </view>
     </view>
-    <view wx:if="{{reviewMode}}" class="campus-tip">变更需管理员审核，通过后生效；有未完成订单时审核不予通过。</view>
   </view>
 
-  <view wx:if="{{reviewMode}}" class="card">
-    <view class="section-title">变更原因</view>
-    <textarea class="reason-input" maxlength="300" placeholder="请说明您变更校区的原因，方便我们进行登记🌹" bindinput="inputReason" />
-  </view>
 
   <view class="primary-btn {{submitting?'disabled-btn':''}}" bindtap="submit">{{submitting?'正在提交…':'提交申请'}}</view>
 </view>

@@ -85,7 +85,7 @@ async function testEligibility() {
 
 async function testClient() {
   const source = fs.readFileSync(path.join(__dirname, '../packages/account/campus-change/campus-change.js'), 'utf8')
-  for (const status of ['approved', 'pending', 'failure', 'review']) {
+  for (const status of ['approved', 'pending', 'failure']) {
     let definition, saved = null, cleared = [], modal, redirect
     const user = { campus: 'shipai', name: '测试', building: '', room: '', address: '', riderApproved: true }
     const store = { getUser: () => ({ campus: 'nanhai', building: '1栋' }), setUser(value) { saved = value }, saveOrders(value) { assert.equal(value.length, 0) } }
@@ -95,13 +95,13 @@ async function testClient() {
         if (name.endsWith('/store')) return store
         if (name.endsWith('/constants')) return require('../config/constants')
         if (name.endsWith('/order-api')) return {
-          submitCampusChange: () => status === 'failure' ? Promise.reject(new Error('未完成订单')) : Promise.resolve({ status: status === 'review' ? 'approved' : status, toCampus: 'shipai', user })
+          submitCampusChange: () => status === 'failure' ? Promise.reject(new Error('未完成订单')) : Promise.resolve({ status, toCampus: 'shipai', user })
         }
         throw new Error(name)
       },
       wx: { showToast() {}, removeStorageSync(key) { cleared.push(key) }, showModal(value) { modal = value }, redirectTo(value) { redirect = value.url } }
     })
-    const page = { ...definition, data: { ...definition.data, reviewMode: status === 'review', reason: '搬校区' }, setData(patch) { Object.assign(this.data, patch) } }
+    const page = { ...definition, data: { ...definition.data }, setData(patch) { Object.assign(this.data, patch) } }
     await page.submit()
     assert.equal(page.data.submitting, false)
     if (status === 'approved') {
@@ -146,9 +146,9 @@ async function testResolvedClaims() {
 async function testProfilePicker() {
   const source = fs.readFileSync(path.join(__dirname,'../packages/account/edit-profile/edit-profile.js'),'utf8')
   const constants = require('../config/constants')
-  for (const campus of CAMPUSES) for (const reviewMode of [false,true]) for (const hasBuilding of [false,true]) {
+  for (const campus of CAMPUSES) for (const hasBuilding of [false,true]) {
     const buildings = constants.getDormBuildings(campus)
-    const user = {name:'测试用户',phone:'13800000000',campus,building:hasBuilding?buildings.at(-1):'',room:'101'}
+    const user = {name:'测试用户',phone:'19900000016',campus,building:hasBuilding?buildings.at(-1):'',room:'101'}
     const saved=[],toasts=[]
     let definition
     vm.runInNewContext(source,{
@@ -161,14 +161,14 @@ async function testProfilePicker() {
         throw new Error(name)
       },wx:{showToast(value){toasts.push(value.title)}}
     })
-    const page={...definition,data:{...definition.data,reviewMode},$setTimeout(){},setData(patch){for(const [key,value] of Object.entries(patch)){if(key==='user.building')this.data.user={...this.data.user,building:value};else this.data[key]=value}}}
+    const page={...definition,data:{...definition.data},$setTimeout(){},setData(patch){for(const [key,value] of Object.entries(patch)){if(key==='user.building')this.data.user={...this.data.user,building:value};else this.data[key]=value}}}
     page.onLoad()
     assert.equal(page.data.buildingSelected,hasBuilding)
     assert.equal(page.data.normalBuildingIndex,hasBuilding?buildings.length:0)
     assert.equal(page.data.normalBuildingLabels[0],'请选择宿舍楼')
     if(!hasBuilding){page.save();assert.equal(saved.length,0);assert.equal(toasts.at(-1),'请选择宿舍楼')}
     for(const index of [0,buildings.length-1]){
-      page.chooseBuilding({detail:{value:reviewMode?index:index+1}})
+      page.chooseBuilding({detail:{value:index+1}})
       assert.equal(page.form.building,buildings[index])
       assert.equal(page.data.buildingLabels[page.data.buildingIndex],constants.getDormBuildingLabels(campus)[index])
     }
@@ -176,7 +176,7 @@ async function testProfilePicker() {
     await new Promise(resolve=>setImmediate(resolve))
     assert.equal(saved.length,1)
     assert.equal(saved[0].building,buildings.at(-1))
-    if(!reviewMode){page.chooseBuilding({detail:{value:0}});assert.equal(page.form.building,'');assert.equal(page.data.buildingSelected,false)}
+    page.chooseBuilding({detail:{value:0}});assert.equal(page.form.building,'');assert.equal(page.data.buildingSelected,false)
   }
 }
 
@@ -211,14 +211,14 @@ async function testStaleRoutes() {
   }, { filename: 'mini-route-test.js' })
   const invoke = (route, body = {}) => new Promise((resolve, reject) => {
     const response = { status() { return this }, json: resolve }
-    routes.get(route)({ miniUser: { id: 1, campus: 'nanhai', phone: '13800000000' }, params: { id: 'TESTORDER' }, body }, response, reject)
+    routes.get(route)({ miniUser: { id: 1, campus: 'nanhai', phone: '19900000016' }, params: { id: 'TESTORDER' }, body }, response, reject)
   })
   await assert.rejects(invoke('post:/orders', { urgency: 'today', scope: 'campus', pieces: 1, uploadIds: ['0123456789abcdef'] }), error => error.code === 'CAMPUS_CHANGED')
   await assert.rejects(invoke('post:/rider/orders/:id/accept'), error => error.code === 'CAMPUS_CHANGED')
   await assert.rejects(invoke('put:/me'), error => error.code === 'CAMPUS_CHANGED')
   await assert.rejects(invoke('post:/rider/applications', { studentId: 'TEST', rulesVersion: 'test', realName: '测试', gender: 'male' }), error => error.code === 'CAMPUS_CHANGED')
   await assert.rejects(invoke('post:/auth/register', {
-    registrationToken: 'test-registration-token', campus: 'nanhai', name: '测试', phone: '13800000000', building: '1', room: '101'
+    registrationToken: 'test-registration-token', campus: 'nanhai', name: '测试', phone: '19900000016', building: '1', room: '101'
   }), error => error.code === 'CAMPUS_CHANGE_REQUIRED')
   assert(!statements.some(sql => /^(INSERT|UPDATE)/.test(sql)), 'Requests authenticated before a campus change cannot write stale orders or profiles')
 }

@@ -598,6 +598,10 @@ async function renderSettings() {
   const service=canEdit
     ? `<form id="settingsServiceStatusForm" class="form-grid"><label class="full-field">服务状态<select name="serviceStatus"><option value="open" ${item.serviceStatus!=='closed'?'selected':''}>正常营业</option><option value="closed" ${item.serviceStatus==='closed'?'selected':''}>停止服务</option></select></label><label class="full-field">停服提示文案<input name="serviceNotice" maxlength="200" value="${escapeHtml(item.serviceNotice||'')}"></label><div class="full-field settings-note">切换为「停止服务」后，小程序端显示停服提示，并停止接收新订单与新抢单；进行中的订单照常走完。</div><button class="primary-button" type="submit">保存服务状态</button></form>`
     : `<div class="price-grid"><div class="price-extra"><span>服务状态</span><strong>${item.serviceStatus==='closed'?'停止服务':'正常营业'}</strong></div><div class="price-extra"><span>停服提示文案</span><strong>${escapeHtml(item.serviceNotice||'—')}</strong></div></div>`
+  const guestEnabled=item.newAppGuestBrowse===true
+  const guestControl=canEdit
+    ? `<button class="secondary-button" type="button" id="guestBrowseToggle" aria-pressed="${guestEnabled}">${guestEnabled?'关闭':'开启'}访客浏览</button>`
+    : ''
   elements.pageContent.innerHTML=`${pageHeading('平台设置','价格只读，运营参数与服务状态分组保存。')}
     <article class="panel"><div class="panel-header"><h4>当前生效价格</h4><span class="readonly-badge">只读 · 改价走受控发布</span></div><div class="panel-body">
       <div class="settings-note blue">价格随小程序版本发布，不能在管理台单独修改；改价必须走受控发布流程。</div>
@@ -607,14 +611,10 @@ async function renderSettings() {
     </div></article>
     <article class="panel spaced-panel"><div class="panel-header"><h4>运营参数</h4><span>${canEdit?'观察期、理赔上限':'只读'}</span></div><div class="panel-body">${operational}</div></article>
     <article class="panel spaced-panel"><div class="panel-header"><h4>服务状态</h4><span>${canEdit?'停服开关与提示文案':'只读'}</span></div><div class="panel-body">${service}</div></article>
-    <article class="panel spaced-panel"><div class="panel-header"><h4>审核模式</h4><span>整站开关，点击立即生效</span></div><div class="panel-body">
-      <div>当前状态：${item.reviewMode?'<span class="status-pill orange">审核中</span>':'<span class="status-pill green">正常模式</span>'}</div>
-      <div class="settings-note">开启后整站进入审核演示状态：下单入口跳演示页、未支付订单没有「去支付」、骑手收入/钱包/优惠券/价格明细全部隐藏、<strong>紧急单邮件告警停止发送</strong>、新登录会注入审核账号。<strong>微信提审前开启，审核通过后必须立刻关闭</strong>——若在已发布状态下开着，用户付不了钱、骑手钱包加载不出来。</div>
-      ${canEdit?`<button id="reviewModeToggle" type="button" data-review-mode="${item.reviewMode?'1':'0'}" class="${item.reviewMode?'primary-button':'secondary-button'}">${item.reviewMode?'退出审核模式':'进入审核模式'}</button>`:''}
-    </div></article>`
+    <article class="panel spaced-panel"><div class="panel-header"><h4>审核模式 · 访客浏览</h4><span>${guestEnabled?'已开启':'已关闭'}</span></div><div class="panel-body"><div class="settings-note">开启后，未注册访客直接浏览新版南海首页。下单和骑手申请仍需登录并填写资料；已有账号的校区不变。</div>${guestControl}</div></article>`
   document.querySelector('#settingsOperationalForm')?.addEventListener('submit',submitOperational)
   document.querySelector('#settingsServiceStatusForm')?.addEventListener('submit',submitServiceStatus)
-  document.querySelector('#reviewModeToggle')?.addEventListener('click',toggleReviewMode)
+  document.querySelector('#guestBrowseToggle')?.addEventListener('click',event=>submitGuestBrowse(event,!guestEnabled))
 }
 
 const renderers={overview:renderOverview,income:renderIncome,orders:renderOrders,riders:renderRiders,afterSales:renderAfterSales,feedbacks:renderFeedbacks,coupons:renderCoupons,finance:renderFinance,settings:renderSettings}
@@ -664,13 +664,15 @@ async function submitServiceStatus(event) {
   try{await adminApi.updateServiceStatus(data);toast(data.serviceStatus==='closed'?'已停止服务，小程序端将显示停服提示':'平台服务状态已保存');switchView('settings')}catch(error){errorMessage(error)}
 }
 
-async function toggleReviewMode(event) {
-  const enabled=event.currentTarget.dataset.reviewMode!=='1'
-  const message=enabled
-    ?'确认进入审核模式？整站进入审核演示状态：用户付不了钱、骑手钱包与收入隐藏、紧急单邮件告警停止发送。微信审核通过后必须立刻退出。'
-    :'确认退出审核模式？整站恢复正常：用户可正常下单支付，骑手钱包与收入恢复显示，紧急单邮件告警恢复发送。'
-  if(!window.confirm(message))return
-  try { await adminApi.setReviewMode(enabled);toast(enabled?'已进入审核模式，微信审核通过后请立刻退出':'已退出审核模式，整站恢复正常');switchView('settings') } catch(error){errorMessage(error)}
+async function submitGuestBrowse(event, enabled) {
+  const button=event.currentTarget
+  button.disabled=true
+  try {
+    await adminApi.updateGuestBrowse(enabled)
+    toast(enabled?'已开启访客浏览':'已关闭访客浏览')
+    await switchView('settings')
+  } catch(error) { errorMessage(error) }
+  finally { button.disabled=false }
 }
 
 const THEME_KEY='campus_admin_theme'

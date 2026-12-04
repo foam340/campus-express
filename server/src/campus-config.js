@@ -5,7 +5,7 @@
  *      不改一行业务逻辑（估 1–2 小时）。
  *
  * 本文件只含「校区静态特征」：楼栋白名单、门牌规则、驿站、楼栋性别、接单规则、邮件地址策略、展示名。
- * 价格 / 抽成 / 服务开关 / 审核模式仍在 platform_settings 表（按 campus 一行），由各路由实时查询。
+ * 价格 / 抽成 / 服务开关仍在 platform_settings 表（按 campus 一行），由各路由实时查询。
  *
  * 严格等价约束：对现有 nanhai / shipai 的一切行为必须与重构前完全一致。
  * 依赖方向：本模块不依赖任何业务模块（business-rules / mini / admin / rider-notify 均可依赖本模块）。
@@ -34,12 +34,12 @@ const NANHAI_BUILDING_GENDER = Object.freeze({
   '6栋': 'female', '7栋': 'mixed', '8栋': 'male', '9栋': 'mixed', '25号楼': 'mixed'
 })
 
-// —— 广轻工南海北区宿舍楼（归一化键：1–48、东一（东1栋历史键）及东2）——
-const GQG_BUILDING_KEYS = Object.freeze([...Array.from({ length: 48 }, (_, i) => String(i + 1)), '东一', '东2'])
-// 楼栋性别：9–24栋女生，其余及东1栋、东2栋男生（无混宿、无楼层细分）。
+// —— 广轻工南海北区宿舍楼（归一化键：1–48、东一；东1栋沿用已有键）——
+const GQG_BUILDING_KEYS = Object.freeze([...Array.from({ length: 48 }, (_, i) => String(i + 1)), '东一'])
+// 楼栋性别：9–24栋及东1栋为女生宿舍，其余为男生宿舍。
 const GQG_BUILDING_GENDER = Object.freeze(
   GQG_BUILDING_KEYS.reduce((acc, key) => {
-    acc[`${key}栋`] = (Number(key) >= 9 && Number(key) <= 24) ? 'female' : 'male'
+    acc[`${key}栋`] = (key === '东一' || (Number(key) >= 9 && Number(key) <= 24)) ? 'female' : 'male'
     return acc
   }, {})
 )
@@ -90,10 +90,11 @@ const CAMPUS_CONFIG = Object.freeze({
   gqg: Object.freeze({
     id: 'gqg',
     label: '广轻工南海北区',
-    distanceFeeBuildings: Object.freeze(['东一', '东1', '东2']),
+    distanceFeeBuildings: Object.freeze(['东一', '东1']),
     distanceFee: 0.5,
     hasOffCampus: true,                 // 有校内/校外件（定价同南海）
-    buildingKeys: GQG_BUILDING_KEYS,    // 楼栋白名单（归一化键，1–48、东一、东2）
+    buildingKeys: GQG_BUILDING_KEYS,    // 可用于新地址的楼栋白名单
+    retiredBuildingKeys: Object.freeze(['东2', '东二']), // 仅兼容历史地址展示
     buildingKeysNumeric: true,
     roomRule: 'numeric',                // 数字门牌（同南海，套间可加 1 位字母）
     stations: Object.freeze([]),        // 无驿站选择器（走校内/校外）
@@ -101,7 +102,7 @@ const CAMPUS_CONFIG = Object.freeze({
       Object.freeze({ value: 'campus', title: '校内', label: '三号门A区快递站', priceScope: 'campus' }),
       Object.freeze({ value: 'off_campus', title: '校外', label: '一号门妈妈驿站', priceScope: 'off_campus' })
     ]),
-    buildingGender: Object.freeze({ ...GQG_BUILDING_GENDER, '东1栋': 'male' }), // 兼容旧名东一栋
+    buildingGender: Object.freeze({ ...GQG_BUILDING_GENDER, '东1栋': 'female' }), // 兼容旧名东一栋
     grabRules: Object.freeze({
       // 送上楼：同性限制（比南海更简单，无 9栋豁免、无混宿）。
       genderRestriction: Object.freeze({ enabled: true, exemptBuildings: Object.freeze([]) }),

@@ -2,7 +2,7 @@
 <network-banner />
 <view class="page hall-page">
   <view class="hall-head">
-    <view><view class="hall-title">接单大厅</view><view class="muted small">{{reviewMode?'顺路帮同学取快递':'顺路接一单'}}</view></view>
+    <view><view class="hall-title">接单大厅</view><view class="muted small">顺路接一单</view></view>
     <view class="hall-actions">
       <view class="task-count">当前任务 <text>{{taskCount}}/{{maxActiveOrders}}</text></view>
       <button class="refresh-button {{refreshing?'refreshing':''}}" aria-label="刷新可接订单" disabled="{{refreshing}}" hover-class="refresh-button-hover" bindtap="manualRefresh">
@@ -46,7 +46,7 @@
   <view wx:else class="list-stage {{filterOpen?'list-hidden':''}}" style="height:{{listHeight}}px;">
     <recycle-view id="hallOrderRecycle" class="order-list {{listTotal ? '' : 'list-hidden'}}" batch="{{batchSetRecycleData}}" width="{{listWidth}}" height="{{listHeight}}" lower-threshold="120" bindscrolltolower="loadMore">
       <recycle-item wx:for="{{recycleOrders}}" wx:key="id" class="recycle-row hall-row" style="width:{{listWidth}}px;height:{{item.heightPx}}px;padding-bottom:{{listItemGap}}px;box-sizing:border-box;">
-        <order-list-item order="{{item}}" variant="hall" task-count="{{taskCount}}" max-task-count="{{maxActiveOrders}}" review-mode="{{reviewMode}}" bind:grab="grab" />
+        <order-list-item order="{{item}}" variant="hall" task-count="{{taskCount}}" max-task-count="{{maxActiveOrders}}" bind:grab="grab" />
       </recycle-item>
       <view slot="after" wx:if="{{hasMore}}" class="load-more">继续上滑加载</view>
     </recycle-view>

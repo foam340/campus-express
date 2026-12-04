@@ -10,6 +10,9 @@ const { lockCampusUser, autoChangeCampus } = require('../campus-change')
 const { code2Session, imgSecCheck } = require('../wechat')
 const {
   authenticateMini,
+  claimNewMiniIdentity,
+  rememberLegacyMiniUnionId,
+  resolveNewMiniUserId,
   decodeExpiry,
   issueMiniToken,
   issueRegistrationToken,
@@ -37,6 +40,7 @@ const {
   SHIPAI_DORM_BUILDING_SET,
   normalizeDormBuilding,
   formatDormBuilding,
+  isRetiredDormBuilding,
   emailSuspicion
 } = require('../business-rules')
 const {
@@ -203,9 +207,9 @@ function mapUser(row) {
   }
 }
 
-async function findUserByOpenid(executor, openid, lock = false) {
+async function findUserByOpenid(executor, openid, appId, lock = false) {
   const [rows] = await executor.execute(
-    `SELECT u.id, u.openid, u.unionid, u.nickname, u.phone, u.building, u.room, u.campus, u.address, u.status,
+    `SELECT u.id, u.openid, u.unionid, u.wechat_link_unionid, u.nickname, u.phone, u.building, u.room, u.campus, u.address, u.status,
             u.created_at, u.updated_at, r.status AS rider_status, r.valid_overtimes, r.experience_points,
             r.email AS rider_email, ra.status AS application_status
        FROM users u
@@ -213,9 +217,9 @@ async function findUserByOpenid(executor, openid, lock = false) {
        LEFT JOIN rider_applications ra ON ra.id = (
          SELECT MAX(ra2.id) FROM rider_applications ra2 WHERE ra2.user_id = u.id
        )
-      WHERE u.openid = ?
+      WHERE u.openid = ? AND u.wechat_app_id = ? AND BINARY u.openid = BINARY ?
       LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
-    [openid]
+    [openid, appId || '', openid]
   )
   return rows[0] || null
 }
@@ -237,8 +241,8 @@ async function findUserById(executor, id) {
   return rows[0] || null
 }
 
-function sessionPayload(user) {
-  const token = issueMiniToken(user.id)
+function sessionPayload(user, appId) {
+  const token = issueMiniToken(user.id, appId)
   return {
     registered: true,
     token,
@@ -249,8 +253,15 @@ function sessionPayload(user) {
 
 router.post('/auth/login', loginLimiter, asyncRoute(async (request, response) => {
   const code = validate.string(request.body && request.body.code, '微信登录凭证', { min: 4, max: 128 })
-  const identity = await code2Session(code)
-  const user = await findUserByOpenid(pool, identity.openid)
+  const appId = validate.string(request.body && request.body.appId, '小程序标识', { max: 18 })
+  const identity = await code2Session(code, appId)
+  let user = await findUserByOpenid(pool, identity.openid, identity.appId)
+  if (!user && identity.appId) {
+    user = await transaction(async connection => {
+      const id = await resolveNewMiniUserId(connection, identity)
+      return id == null ? null : findUserById(connection, id)
+    })
+  }
   if (!user) {
     const registrationToken = issueRegistrationToken(identity)
     return ok(response, {
@@ -260,7 +271,8 @@ router.post('/auth/login', loginLimiter, asyncRoute(async (request, response) =>
     })
   }
   if (user.status !== 'active') throw new HttpError(403, '用户账号已被停用', 'MINI_ACCOUNT_DISABLED')
-  return ok(response, sessionPayload(user))
+  if (!identity.appId) await rememberLegacyMiniUnionId(pool, user, identity)
+  return ok(response, sessionPayload(user, identity.appId))
 }))
 
 router.post('/auth/register', loginLimiter, asyncRoute(async (request, response) => {
@@ -269,15 +281,25 @@ router.post('/auth/register', loginLimiter, asyncRoute(async (request, response)
   const profile = readProfile(request.body || {})
 
   const result = await transaction(async connection => {
-    let user = await findUserByOpenid(connection, String(identity.sub), true)
+    let user = await findUserByOpenid(connection, String(identity.sub), identity.appId, true)
+
+    if (!user && identity.appId) {
+      const id = await resolveNewMiniUserId(connection, { appId: identity.appId, openid: String(identity.sub), unionid: identity.linkUnionId })
+      if (id != null) {
+        user = await findUserById(connection, id)
+        if (!user || user.status !== 'active') throw new HttpError(403, '用户账号已被停用', 'MINI_ACCOUNT_DISABLED')
+        return { user }
+      }
+    }
 
     if (!user) {
       const [created] = await connection.execute(
         `INSERT INTO users
-           (openid, unionid, nickname, phone, building, room, campus, address, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-        [String(identity.sub), String(identity.unionid || '') || null, profile.name, profile.phone, profile.building, profile.room, profile.campus, profile.address]
+           (openid, unionid, nickname, phone, building, room, campus, address, wechat_app_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
+        [String(identity.sub), String(identity.unionid || '') || null, profile.name, profile.phone, profile.building, profile.room, profile.campus, profile.address, identity.appId || '']
       )
+      if (identity.appId) await claimNewMiniIdentity(connection, identity.appId, String(identity.sub), created.insertId)
       user = await findUserById(connection, created.insertId)
     } else {
       if (user.status !== 'active') throw new HttpError(403, '用户账号已被停用', 'MINI_ACCOUNT_DISABLED')
@@ -296,7 +318,7 @@ router.post('/auth/register', loginLimiter, asyncRoute(async (request, response)
     return { user }
   })
 
-  return ok(response, sessionPayload(result.user), 201)
+  return ok(response, sessionPayload(result.user, identity.appId), 201)
 }))
 
 router.get('/me', authenticateMini, asyncRoute(async (request, response) => {
@@ -305,7 +327,6 @@ router.get('/me', authenticateMini, asyncRoute(async (request, response) => {
   return ok(response, { user: mapUser(user) })
 }))
 
-// 审核模式开关 — 前端据此隐藏/显示支付相关功能
 router.get('/settings', asyncRoute(async (request, response) => {
   const rawCampus = String((request.query && request.query.campus) || '').trim()
   const campus = rawCampus ? normalizeCampus(rawCampus) : DEFAULT_CAMPUS
@@ -477,7 +498,7 @@ function mapOrder(row, options = {}) {
     riderPhone: options.includeRiderPhone ? (row.rider_phone || '') : '',
     deadlineAt: unixMilliseconds(row.deadline_at),
     deadline: isFood ? '下单后 30 分钟送达' : (row.deadline_text || deadlineText(row.urgency, row.close_time)),
-    // 保留 deadline 供审核及旧包使用，正常模式的新包展示从下单起算的时限。
+    // 保留旧包使用的 deadline；新包展示从下单起算的时限。
     deliveryDeadline: isFood ? '下单后 30 分钟送达'
       : row.urgency === 'urgent' ? '下单后 1 小时'
       : row.urgency === 'soon' ? '下单后 4 小时' : (row.deadline_text || deadlineText(row.urgency, row.close_time)),
@@ -600,6 +621,7 @@ async function awardCompletedOrderExperience(connection, orderId = '') {
      ON DUPLICATE KEY UPDATE order_id = VALUES(order_id)`,
     params
   )
+  // Durable rider ledger: historical entries remain even after their orders are purged.
   await connection.execute(
     `UPDATE riders r
      JOIN (
@@ -735,7 +757,7 @@ async function readServiceStatus(executor = pool) {
 
 async function readMiniSettings(executor = pool, campus = 'nanhai') {
   const [rows] = await executor.execute(
-    `SELECT review_mode, service_status, service_notice, observation_hours, item_pricing_version,
+    `SELECT service_status, service_notice, observation_hours, item_pricing_version, new_app_guest_browse,
             item_small_campus_price, item_small_off_campus_price,
             item_medium_campus_price, item_medium_off_campus_price,
             item_large_campus_price, item_large_off_campus_price,
@@ -749,7 +771,9 @@ async function readMiniSettings(executor = pool, campus = 'nanhai') {
   if (!rows.length) throw new HttpError(503, '平台设置尚未初始化', 'SETTINGS_NOT_INITIALIZED')
   const item = rows[0]
   return {
-    reviewMode: Boolean(item.review_mode),
+    // Older mini programs default to hiding payments if this flag is missing.
+    reviewMode: false,
+    newAppGuestBrowse: Number(item.new_app_guest_browse) === 1,
     serviceStatus: item.service_status === 'closed' ? 'closed' : 'open',
     serviceNotice: item.service_notice || '',
     observationHours: observationHours(item.observation_hours),
@@ -791,9 +815,6 @@ function readFoodOrderInput(body) {
 
 async function createFoodOrder(request, response, campus, cnMinutes) {
   if (!isFoodCampus(campus)) throw new HttpError(403, '外卖代取暂未开放该校区', 'FOOD_CAMPUS_CLOSED')
-  const [reviewRows] = await pool.execute('SELECT review_mode FROM platform_settings WHERE campus = ? LIMIT 1', [campus])
-  // 审核模式：express 下单无服务端 review_mode 拒绝（靠前端隐藏 + 通知侧拦截）；food 这里显式拒绝（方案书 §4.1，增强）。
-  if (reviewRows[0] && Number(reviewRows[0].review_mode) !== 0) throw new HttpError(403, '当前审核模式下暂不开放外卖代取', 'FOOD_REVIEW_MODE_CLOSED')
   const [foodOpenHour, foodOpenMinute] = FOOD_OPEN_TIME.split(':').map(Number)
   if (cnMinutes < foodOpenHour * 60 + foodOpenMinute) throw new HttpError(403, `外卖代取 ${FOOD_OPEN_TIME}–${FOOD_CLOSE_TIME} 可下单`, 'FOOD_WINDOW_CLOSED')
   const input = readFoodOrderInput(request.body || {})
@@ -942,7 +963,7 @@ router.post('/uploads/pickup', authenticateMini, uploadMiddleware, asyncRoute(as
   const saved = await persistUpload(request.file, request.miniUser.id, 'pickup')
   try {
     // 微信图片内容安全审核
-    await imgSecCheck(request.file.buffer)
+    await imgSecCheck(request.file.buffer, request.miniAppId)
     await pool.execute(
       `INSERT INTO order_uploads (id, user_id, kind, storage_path, mime_type, file_size, status, created_at, updated_at)
        VALUES (?, ?, 'pickup', ?, ?, ?, 'uploaded', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
@@ -959,7 +980,7 @@ router.post('/uploads/delivery', authenticateMini, uploadMiddleware, asyncRoute(
   const saved = await persistUpload(request.file, request.miniUser.id, 'delivery')
   try {
     // 微信图片内容安全审核
-    await imgSecCheck(request.file.buffer)
+    await imgSecCheck(request.file.buffer, request.miniAppId)
     await pool.execute(
       `INSERT INTO order_uploads (id, user_id, kind, storage_path, mime_type, file_size, status, created_at, updated_at)
        VALUES (?, ?, 'delivery', ?, ?, ?, 'uploaded', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
@@ -975,14 +996,16 @@ router.post('/uploads/delivery', authenticateMini, uploadMiddleware, asyncRoute(
 router.post('/orders', authenticateMini, requireMiniIdempotency, asyncRoute(async (request, response) => {
   const service = await readServiceStatus()
   if (service.status === 'closed') throw new HttpError(403, '节假日暂停服务，暂不接收订单', 'SERVICE_CLOSED')
-  // 每日下单时间窗口：中国时间 07:30–20:00（全局；外卖在 createFoodOrder 内再叠加 08:00 起）。
-  // 前端 config/business.js 的 openTime/cutoffHour 必须与此保持一致；这里才是唯一真实约束点。
-  const cnNow = new Date(Date.now() + 8 * 60 * 60 * 1000)
-  const cnMinutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes()
-  if (cnMinutes >= 20 * 60 || cnMinutes < 7 * 60 + 30) throw new HttpError(403, '每日 07:30–20:00 可下单，请稍后再试', 'ORDER_WINDOW_CLOSED')
   const campus = normalizeCampusLenient(request.miniUser.campus)
   const body = request.body || {}
   const orderType = body.orderType || 'express'
+  // 按已鉴权校区限制新建订单；外卖在 createFoodOrder 内仍从 08:00 开始。
+  const cutoffHour = campus === 'shipai' && orderType === 'express' ? 19 : 20
+  const cnNow = new Date(Date.now() + 8 * 60 * 60 * 1000)
+  const cnMinutes = cnNow.getUTCHours() * 60 + cnNow.getUTCMinutes()
+  if (cnMinutes >= cutoffHour * 60 || cnMinutes < 7 * 60 + 30) {
+    throw new HttpError(403, '每日 07:30–' + cutoffHour + ':00 可下单，请稍后再试', 'ORDER_WINDOW_CLOSED')
+  }
   if (!['express', 'food'].includes(orderType)) throw new HttpError(400, '订单类型无效', 'INVALID_ORDER_TYPE')
   if (orderType === 'food') return createFoodOrder(request, response, campus, cnMinutes)
   const input = readOrderInput(body, campus)
@@ -990,6 +1013,10 @@ router.post('/orders', authenticateMini, requireMiniIdempotency, asyncRoute(asyn
     request.miniUser = await lockCampusUser(connection, request.miniUser.id, campus)
     if (!request.miniUser.building || !request.miniUser.room) {
       throw new HttpError(409, '请先完善新校区收货地址', 'PROFILE_ADDRESS_REQUIRED')
+    }
+    // 旧包或缓存资料可能仍存有已停用的楼栋；建单时使用锁内读取的地址。
+    if (isRetiredDormBuilding(request.miniUser.building, campus)) {
+      throw new HttpError(409, '该楼栋已停用，请修改收货地址', 'PROFILE_ADDRESS_REQUIRED')
     }
     const pricing = input.pricingModel === 'itemized_v1'
       ? await itemizedPricing(
@@ -1491,7 +1518,7 @@ router.post('/orders/:id/report-missing', authenticateMini, requireMiniIdempoten
 
 router.post('/rider/orders/:id/status', authenticateMini, requireMiniIdempotency, asyncRoute(async (request, response) => {
   const orderId = validate.string(request.params.id, '订单编号', { min: 8, max: 32 })
-  const action = validate.oneOf(request.body && request.body.action, '配送操作', ['picked', 'delivering', 'delivered'])
+  const action = validate.oneOf(request.body && request.body.action, '配送操作', ['picked', 'delivering', 'delivered', 'pickup_and_start'])
   const deliveryUploadIds = Array.isArray(request.body && request.body.deliveryUploadIds)
     ? [...new Set(request.body.deliveryUploadIds.map(item => validate.string(item, '送达图片', { min: 16, max: 64 })))]
     : []
@@ -1506,7 +1533,13 @@ router.post('/rider/orders/:id/status', authenticateMini, requireMiniIdempotency
     if (!target) throw new HttpError(404, '订单不存在', 'ORDER_NOT_FOUND')
     if (!await hasRiderAccess(connection, target, request.miniUser.id)) throw new HttpError(403, '无权操作该订单', 'ORDER_FORBIDDEN')
     const transitions = { accepted: 'picked', picked: 'delivering', delivering: 'delivered' }
-    if (transitions[target.status] !== action) throw new HttpError(409, '订单状态已变化，请刷新后重试', 'ORDER_STATUS_CONFLICT')
+    // 旧包的 picked / delivering 操作保持原语义；新包一次取件直接进入配送中。
+    // picked 是旧流程留下的已取件状态，也允许携送达凭证直接完成配送。
+    const pickupAndStart = action === 'pickup_and_start' && target.status === 'accepted'
+    const deliverPicked = action === 'delivered' && target.status === 'picked'
+    if (!pickupAndStart && !deliverPicked && transitions[target.status] !== action) {
+      throw new HttpError(409, '订单状态已变化，请刷新后重试', 'ORDER_STATUS_CONFLICT')
+    }
     if (action === 'delivered') {
       if (deliveryUploadIds.length) {
         const placeholders = deliveryUploadIds.map(() => '?').join(',')
@@ -1525,7 +1558,8 @@ router.post('/rider/orders/:id/status', authenticateMini, requireMiniIdempotency
         [deliveryUploadIds[0] || '', orderId]
       )
     } else {
-      await connection.execute("UPDATE orders SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?", [action, orderId])
+      const nextStatus = pickupAndStart ? 'delivering' : action
+      await connection.execute("UPDATE orders SET status = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?", [nextStatus, orderId])
     }
     return findOrder(connection, orderId)
   })

@@ -31,7 +31,7 @@ createPage({
   data: {
     recycleOrders: [], listTotal: 0, taskCount: 0, maxActiveOrders: initialProgress.maxActiveOrders,
     riderProgress: initialProgress, loading: true, refreshing: false, hasMore: false,
-    serviceClosed: false, serviceNotice: '', reviewMode: true,
+    serviceClosed: false, serviceNotice: '',
     filters: {}, filterGroups: [], activeChips: [], activeCount: 0, filterOpen: false,
     listWidth: viewport.width, listHeight: viewport.height, listItemGap: itemGap
   },
@@ -59,13 +59,12 @@ createPage({
     this.stations = stations
     if (this.filterCampus !== campus) {
       this.filterCampus = campus
-      const filters = emptyFilters(campus, stations, settings.reviewMode !== false)
-      this.setData(Object.assign({ filters }, buildFilterView(filters, campus, stations, settings.reviewMode !== false)))
+      const filters = emptyFilters(campus, stations)
+      this.setData(Object.assign({ filters }, buildFilterView(filters, campus, stations)))
     }
     this.$setDataChanged({
       serviceClosed: settings.serviceStatus === 'closed',
       serviceNotice: settings.serviceNotice || '',
-      reviewMode: settings.reviewMode !== false,
       riderProgress,
       maxActiveOrders: riderProgress.maxActiveOrders
     })
@@ -141,10 +140,9 @@ createPage({
   },
   applyFilter(filters, resetPage) {
     const active = Object.assign({}, filters || this.data.filters)
-    if (this.campus === 'shipai' && !this.data.reviewMode) delete active.gender
-    if (this.campus === 'gqg' && !this.data.reviewMode && active.gender === 'mixed') active.gender = ''
-    if (this.data.reviewMode && ['small', 'medium'].includes(active.type)) active.type = ''
-    this.filteredOrders = filterOrders(this.allOrders, active, this.data.reviewMode)
+    if (this.campus === 'shipai') delete active.gender
+    if (this.campus === 'gqg' && active.gender === 'mixed') active.gender = ''
+    this.filteredOrders = filterOrders(this.allOrders, active)
     this.currentPage = resetPage ? 1 : (this.currentPage || 1)
     const result = paginate(this.filteredOrders, this.currentPage, 20)
     this.pendingOrders = result.items
@@ -153,17 +151,7 @@ createPage({
       maxActiveOrders: this.maxActiveOrders || initialProgress.maxActiveOrders,
       riderProgress: this.riderProgress || initialProgress,
       hasMore: result.hasMore, loading: false
-    }, buildFilterView(active, this.campus, this.stations, this.data.reviewMode)))
-  },
-  onReviewModeChanged() {
-    const filters = Object.assign({}, this.data.filters)
-    if (this.data.reviewMode && filters.urgency === 'soon') filters.urgency = ''
-    if (this.data.reviewMode && ['small', 'medium'].includes(filters.type)) filters.type = ''
-    if (this.campus === 'shipai' && !this.data.reviewMode) delete filters.gender
-    if (this.campus === 'gqg' && !this.data.reviewMode && filters.gender === 'mixed') filters.gender = ''
-    this.setData({ filters })
-    if (Array.isArray(this.allOrders)) this.applyFilter(filters, false)
-    else this.setData(buildFilterView(filters, this.campus, this.stations, this.data.reviewMode))
+    }, buildFilterView(active, this.campus, this.stations)))
   },
   toggleFilterPanel() { this.setData({ filterOpen: !this.data.filterOpen }) },
   closeFilterPanel() { if (this.data.filterOpen) this.setData({ filterOpen: false }) },
@@ -171,7 +159,6 @@ createPage({
   pickFilterOption(event) {
     const { group, value } = event.currentTarget.dataset
     if (!group || !value) return
-    if (this.data.reviewMode && group === 'urgency' && value === 'soon') return
     const filters = Object.assign({}, this.data.filters)
     filters[group] = filters[group] === value ? '' : value
     this.setData({ filters })
@@ -186,7 +173,7 @@ createPage({
     this.applyFilter(filters, true)
   },
   resetFilters() {
-    const filters = emptyFilters(this.campus, this.stations, this.data.reviewMode)
+    const filters = emptyFilters(this.campus, this.stations)
     this.setData({ filters })
     this.applyFilter(filters, true)
   },
@@ -206,8 +193,8 @@ createPage({
     const order = (this.allOrders || []).find(item => item.id === id)
     if (!order || order.status !== 'waiting') { wx.showToast({ title: '订单已被接走', icon: 'none' }); this.refresh(); return }
     if (order.blocked) { wx.showToast({ title: order.blockReason || '该订单暂不可接', icon: 'none' }); return }
-    const deadlineText = this.data.reviewMode ? order.deadline : (order.deliveryDeadline || order.deadline)
-    const incomeText = this.data.reviewMode ? '' : `\n本单收入 ¥${order.price.toFixed(2)}`
+    const deadlineText = order.deliveryDeadline || order.deadline
+    const incomeText = `\n本单收入 ¥${order.price.toFixed(2)}`
     const content = order.orderType === 'food'
       ? `外卖代取\n取餐：${foodPickupDisplay(order)}\n送至${order.building}（宿舍门口）\n需在${deadlineText}前送达${incomeText}`
       : `${order.pieces}件快递\n${order.isLarge ? '包含大件\n' : ''}送至${order.building}\n需在${deadlineText}前送达${incomeText}`

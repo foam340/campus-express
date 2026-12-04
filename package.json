@@ -10,7 +10,7 @@
     "env:test": "node scripts/set-env.js test",
     "env:prod": "node scripts/set-env.js production",
     "validate": "node scripts/build-npm.js && node scripts/validate.js",
-    "test": "node scripts/test.js && node scripts/test-itemized-bundle.js && node scripts/test-admin-mock.js && node scripts/test-review-mode.js && node scripts/test-review-registration.js && node scripts/test-campus-change.js && node scripts/test-operational-settings.js && node scripts/test-detail-images.js && node scripts/test-withdrawal-request-email.js && node scripts/test-food.js",
+    "test": "node scripts/test.js && node scripts/test-itemized-bundle.js && node scripts/test-admin-mock.js && node scripts/test-registration.js && node scripts/test-guest-browse.js && node scripts/test-rider-approval.js && node scripts/test-rider-status-refresh.js && node scripts/test-campus-change.js && node scripts/test-operational-settings.js && node scripts/test-detail-images.js && node scripts/test-withdrawal-request-email.js && node scripts/test-food.js && node scripts/test-rider-daily-reminder.js && node scripts/test-rider-delivery-flow.js && node scripts/test-rider-experience-retention.js && node scripts/test-xorpay-accounts.js && node scripts/test-wechat-pay.js",
     "check": "npm run validate && node scripts/validate-admin.js && node scripts/validate-server.js && npm run test",
     "check:server": "node scripts/validate-server.js",
     "build:admin:dev": "node scripts/build-admin.js development",
@@ -21,7 +21,8 @@
     "build:release:prod": "npm run build:prod && npm run build:admin:prod",
     "build:dev": "node scripts/build.js development",
     "build:test": "node scripts/build.js test",
-    "build:prod": "node scripts/build.js production"
+    "build:prod": "node scripts/build.js production",
+    "build:wechat:preview": "node scripts/build.js production --wechat-direct"
   },
   "engines": {
     "node": ">=18"

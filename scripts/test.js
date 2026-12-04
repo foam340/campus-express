@@ -3,7 +3,7 @@ const { calculatePrice } = require('../utils/pricing')
 const { validateRegistration } = require('../utils/validators')
 const { paginate } = require('../utils/pagination')
 const { getAvailability, getDeadline } = require('../utils/time')
-const { DEFAULT_SETTINGS, REVIEW_REGISTRATION_PROFILE } = require('../config/business')
+const { DEFAULT_SETTINGS } = require('../config/business')
 const { DORM_BUILDINGS, BUSINESS, dormFloor } = require('../config/constants')
 const {
   DORM_BUILDINGS: SERVER_DORM_BUILDINGS,
@@ -17,7 +17,6 @@ const {
 const { calculateItemizedPrice } = require('../server/src/item-pricing')
 const { centsToMoney, moneyToCents, orderPayableCents } = require('../server/src/payment-money')
 const { observationEndsAt, riderPrivateVisible } = require('../server/src/order-privacy')
-const { selectBootstrapProfile } = require('../utils/mini-auth')
 const { waitForAuthentication } = require('../utils/request')
 const { canGrabOrder } = require('../utils/permissions')
 const { getRiderProgress: getClientRiderProgress, RIDER_LEVELS: CLIENT_RIDER_LEVELS } = require('../utils/rider-level')
@@ -159,7 +158,6 @@ function testPricingCacheMigration() {
       tomorrowPrice: 1,
       extraPiecePrice: 0.5,
       largePrice: 2,
-      reviewMode: false,
       serviceStatus: 'open'
     }
   }
@@ -181,7 +179,6 @@ function testPricingCacheMigration() {
     assert.strictEqual(storage.campus_settings_nanhai.building9Surcharge, 1)
     assert.strictEqual(storage.campus_settings_nanhai.buildingSurcharge, 0.5)
     assert.strictEqual(storage.campus_settings_nanhai.closeTime, '23:00')
-    assert.strictEqual(storage.campus_settings_nanhai.reviewMode, false)
     assert.strictEqual(storage.campus_settings_nanhai.serviceStatus, 'open')
     assert.deepStrictEqual(storage.campus_orders, existingOrders)
     assert.deepStrictEqual(storage.campus_user, { name: '小林' })
@@ -217,23 +214,11 @@ function testRiderLevels() {
 }
 
 function testValidation() {
-  assert.strictEqual(validateRegistration({ name: '小林', phone: '13800009718', building: '9栋', room: '123' }), '')
-  assert.strictEqual(validateRegistration({ name: '小林', phone: '13800009718', building: '25号楼', room: '123' }), '')
-  assert.strictEqual(validateRegistration(REVIEW_REGISTRATION_PROFILE), '')
-  assert.strictEqual(REVIEW_REGISTRATION_PROFILE.campus, 'nanhai')
-  assert.strictEqual(REVIEW_REGISTRATION_PROFILE.building, '1栋')
-  assert.strictEqual(REVIEW_REGISTRATION_PROFILE.room, '111')
-  assert.match(validateRegistration({ name: '小林', phone: '13800009718', building: 'A栋', room: '123' }), /宿舍楼/)
-  assert.match(validateRegistration({ name: '小林', phone: '13800009718', building: '25栋', room: '123' }), /宿舍楼/)
+  assert.strictEqual(validateRegistration({ name: '小林', phone: '19900000001', building: '9栋', room: '123' }), '')
+  assert.strictEqual(validateRegistration({ name: '小林', phone: '19900000001', building: '25号楼', room: '123' }), '')
+  assert.match(validateRegistration({ name: '小林', phone: '19900000001', building: 'A栋', room: '123' }), /宿舍楼/)
+  assert.match(validateRegistration({ name: '小林', phone: '19900000001', building: '25栋', room: '123' }), /宿舍楼/)
   assert.match(validateRegistration({ name: '', phone: '123', building: 'Z栋', room: '1' }), /称呼/)
-}
-
-function testReviewModeRegistration() {
-  const localProfile = { name: '小林', phone: '13800009718', building: '2栋', room: '222' }
-  assert.strictEqual(selectBootstrapProfile(null, { reviewMode: false, reviewProfile: REVIEW_REGISTRATION_PROFILE }), null)
-  assert.strictEqual(selectBootstrapProfile(null, { reviewMode: true, reviewProfile: null }), null)
-  assert.deepStrictEqual(selectBootstrapProfile(localProfile, { reviewMode: false, reviewProfile: REVIEW_REGISTRATION_PROFILE }), localProfile)
-  assert.deepStrictEqual(selectBootstrapProfile(localProfile, { reviewMode: true, reviewProfile: REVIEW_REGISTRATION_PROFILE }), REVIEW_REGISTRATION_PROFILE)
 }
 
 async function testRegistrationCampusFallback() {
@@ -242,14 +227,14 @@ async function testRegistrationCampusFallback() {
   const vm = require('vm')
   const constants = require('../config/constants')
   const source = fs.readFileSync(path.join(__dirname, '../pages/auth/welcome/welcome.js'), 'utf8')
-  function load(reviewMode) {
+  function load() {
     let definition
     const sheets = [], toasts = [], registrations = [], destinations = []
     const dependencies = {
       '../../../utils/page': value => { definition = value },
       '../../../utils/store': {
         getUser: () => null,
-        getSettings: () => ({ reviewMode }),
+        getSettings: () => ({}),
         completeRegistration: user => user
       },
       '../../../utils/validators': require('../utils/validators'),
@@ -258,7 +243,8 @@ async function testRegistrationCampusFallback() {
         return Promise.resolve({ user: profile })
       } },
       '../../../utils/mode': { setMode: () => {} },
-      '../../../config/constants': constants
+      '../../../config/constants': constants,
+      '../../../config/index': { wechatDirectPay: false }
     }
     vm.runInNewContext(source, {
       require: name => { assert.ok(dependencies[name], `Unexpected registration dependency: ${name}`); return dependencies[name] },
@@ -277,11 +263,11 @@ async function testRegistrationCampusFallback() {
     return { page, sheets, toasts, registrations, destinations }
   }
   for (let index = 0; index < constants.CAMPUSES.length; index++) {
-    const run = load(false)
+    const run = load()
     await new Promise(resolve => setImmediate(resolve))
     const { page, sheets, registrations, destinations } = run
     page.inputName({ detail: { value: '小林' } })
-    page.inputPhone({ detail: { value: '13800000000' } })
+    page.inputPhone({ detail: { value: '19900000016' } })
     page.inputRoom({ detail: { value: '421' } })
     page.toggleAgree()
     page.enter()
@@ -306,13 +292,7 @@ async function testRegistrationCampusFallback() {
     assert.deepStrictEqual(destinations, [constants.ROUTES.home])
     assert.strictEqual(page.data.submitting, false)
   }
-  const review = load(true)
-  await new Promise(resolve => setImmediate(resolve))
-  review.page.enter()
-  review.page.promptCampusSelection()
-  assert.strictEqual(review.sheets.length, 0, 'Review mode must retain its existing registration behavior')
-  assert.strictEqual(review.toasts[0].title, '请选择校区')
-  const busy = load(false)
+  const busy = load()
   busy.page.promptCampusSelection()
   assert.strictEqual(busy.sheets.length, 0, 'Do not open the fallback during authentication')
   await new Promise(resolve => setImmediate(resolve))
@@ -401,18 +381,18 @@ function testHallFilters() {
   assert.deepStrictEqual(shipai.filterGroups.map(group => group.key), ['urgency', 'type', 'station', 'floor'])
   assert.deepStrictEqual(shipai.activeChips, [{ key: 'station', label: '南区菜鸟驿站' }])
   assert.strictEqual(Object.hasOwn(emptyFilters('shipai', stations, false), 'gender'), false)
-  for (const campus of ['nanhai', 'shipai', 'gqg']) for (const reviewMode of [false, true]) {
-    const type = buildFilterView({}, campus, stations, reviewMode).filterGroups.find(group => group.key === 'type')
-    assert.deepStrictEqual(type.options.map(option => option.label), reviewMode ? ['大件'] : ['小件', '中件', '大件'])
-    if (campus === 'shipai' && !reviewMode) continue
-    const view = buildFilterView({ gender: 'female' }, campus, stations, reviewMode)
+  for (const campus of ['nanhai', 'shipai', 'gqg']) {
+    const type = buildFilterView({}, campus, stations).filterGroups.find(group => group.key === 'type')
+    assert.deepStrictEqual(type.options.map(option => option.label), ['小件', '中件', '大件'])
+    if (campus === 'shipai') continue
+    const view = buildFilterView({ gender: 'female' }, campus, stations)
     assert.strictEqual(view.filterGroups.some(group => group.key === 'gender'), true)
     assert.deepStrictEqual(view.filterGroups.find(group => group.key === 'gender').options.map(option => option.value),
-      campus === 'gqg' && !reviewMode ? ['male', 'female'] : ['male', 'female', 'mixed'])
+      campus === 'gqg' ? ['male', 'female'] : ['male', 'female', 'mixed'])
     assert.deepStrictEqual(view.activeChips, [{ key: 'gender', label: '女' }])
-    assert.strictEqual(Object.hasOwn(emptyFilters(campus, stations, reviewMode), 'gender'), true)
-    const mixed = buildFilterView({ gender: 'mixed' }, campus, stations, reviewMode)
-    assert.strictEqual(mixed.activeCount, campus === 'gqg' && !reviewMode ? 0 : 1)
+    assert.strictEqual(Object.hasOwn(emptyFilters(campus, stations), 'gender'), true)
+    const mixed = buildFilterView({ gender: 'mixed' }, campus, stations)
+    assert.strictEqual(mixed.activeCount, campus === 'gqg' ? 0 : 1)
   }
   const sized = [
     { id: 'small', items: [{ size: 'small' }], noUpstairs: false },
@@ -497,15 +477,15 @@ function testUrgentAlertRules() {
     { order: '12345678', building: '7栋 异常值', minutes: '30' }
   )
   const email = buildUrgentAlertEmail(
-    { id: 'KD12345678', building: '1栋', phone: '13800000000', room: '9999' },
-    'https://admin.scnutalk.com'
+    { id: 'KD12345678', building: '1栋', phone: '19900000016', room: '9999' },
+    'https://admin.example.invalid'
   )
   assert.match(email.subject, /12345678/)
   assert.doesNotMatch(email.subject, /KD12345678/)
   assert.match(email.text, /30 分钟/)
   assert.match(email.text, /1栋/)
-  assert.match(email.text, /https:\/\/admin\.scnutalk\.com/)
-  assert.doesNotMatch(email.text, /13800000000|9999/)
+  assert.match(email.text, /https:\/\/admin\.example\.invalid/)
+  assert.doesNotMatch(email.text, /19900000016|9999/)
   assert.strictEqual(hasCompletedPayment({ paid_amount: 5, original_price: 5, coupon_discount: 0 }), true)
   assert.strictEqual(hasCompletedPayment({ paid_amount: 0, original_price: 2, coupon_discount: 2 }), true)
   assert.strictEqual(hasCompletedPayment({ paid_amount: 0, original_price: 5, coupon_discount: 2 }), false)
@@ -522,7 +502,6 @@ async function run() {
   testPricingCacheMigration()
   testRiderLevels()
   testValidation()
-  testReviewModeRegistration()
   await testRegistrationCampusFallback()
   await testAuthenticationGate()
   testServerBusinessRules()
@@ -532,7 +511,7 @@ async function run() {
   testPaymentMoney()
   testOrderPrivacy()
   testUrgentAlertRules()
-  console.log('Unit checks passed: legacy and itemized pricing, pricing cache migration, rider levels, validation, review registration, auth gate, server business rules, hall filters, pagination, delivery-time, payment-money, privacy and urgent-alert rules.')
+  console.log('Unit checks passed: legacy and itemized pricing, pricing cache migration, rider levels, validation, registration, auth gate, server business rules, hall filters, pagination, delivery-time, payment-money, privacy and urgent-alert rules.')
 }
 
 run().catch(error => {

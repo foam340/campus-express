@@ -58,7 +58,6 @@ async function testNotifications() {
     assert.match(h.mails[0].text, /提现编号：42/)
     assert.match(h.mails[0].text, /2026-10-26 21:00:01（北京时间）/)
     assert.match(h.mails[0].text, /https:\/\/admin\.example\.com/)
-    assert.match(h.reads[0].sql, /settings\.review_mode = 0/)
     assert.match(h.reads[0].sql, /w\.status = 'pending'/)
     assert(!h.reads[0].sql.includes('service_status'), 'Closing new orders must not suppress withdrawal reminders')
     assert.equal(h.jobs.length, 0, 'No periodic scans or retry timers')
@@ -211,6 +210,6 @@ async function main() {
   await testNotifications()
   await testTransport()
   await testRoute()
-  console.log('Withdrawal request email checks passed: commit-only event, unchanged response/full balance, idempotent replay, three campuses, review guard, slow/failed SMTP isolation, no retries and preserved existing mail recipients.')
+  console.log('Withdrawal request email checks passed: commit-only event, unchanged response/full balance, idempotent replay, three campuses, slow/failed SMTP isolation, no retries and preserved existing mail recipients.')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

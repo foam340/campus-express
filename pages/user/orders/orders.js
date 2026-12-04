@@ -6,6 +6,7 @@ const { createRecycleList, replaceRecycleData, renderRecycleData } = require('..
 const { getListViewport, rpxToPx } = require('../../../utils/system')
 const { ROUTES } = require('../../../config/constants')
 const modeStore = require('../../../utils/mode')
+const { wechatDirectPay } = require('../../../config/index')
 
 const ORDERS_FRESH_MS = 5 * 1000
 
@@ -32,6 +33,13 @@ createPage({
   },
   onShow() {
     modeStore.setMode('user')
+    if (wechatDirectPay) {
+      const app = getApp()
+      return Promise.resolve(app && (app.entryReady || app.authReady)).then(() => this.showOrders())
+    }
+    return this.showOrders()
+  },
+  showOrders() {
     if (!store.isRegistrationComplete()) {
       this.$setDataChanged({ needLogin: true, loading: false })
       return
@@ -76,10 +84,16 @@ createPage({
     this.currentPage += 1
     this.applyFilter(this.data.filter, false)
   },
-  onPullDownRefresh() { this.refresh({ resetPage: true, force: true }).finally(() => wx.stopPullDownRefresh()) },
+  onPullDownRefresh() {
+    if (wechatDirectPay && !store.isRegistrationComplete()) return wx.stopPullDownRefresh()
+    this.refresh({ resetPage: true, force: true }).finally(() => wx.stopPullDownRefresh())
+  },
   openOrder(event) {
     const id = event.detail && event.detail.id
     if (id) wx.navigateTo({ url: `${ROUTES.orderDetail}?id=${encodeURIComponent(id)}&role=user` })
   },
-  goLogin() { wx.reLaunch({ url: ROUTES.welcome }) }
+  goLogin() {
+    if (wechatDirectPay) return wx.navigateTo({ url: ROUTES.welcome + '?next=orders' })
+    wx.reLaunch({ url: ROUTES.welcome })
+  }
 })

@@ -21,7 +21,6 @@ async function queueUrgentOrderAlert(executor, orderId) {
         AND o.status = 'waiting'
         AND (o.paid_amount > 0 OR o.original_price - o.coupon_discount <= 0)
         AND o.rider_id IS NULL
-        AND settings.review_mode = 0
         AND settings.service_status = 'open'`,
     [URGENT_ALERT_TYPE, orderId]
   )
@@ -65,7 +64,6 @@ async function requeueUrgentOrderAlert(executor, orderId, reason) {
         AND o.status = 'waiting'
         AND o.rider_id IS NULL
         AND (o.paid_amount > 0 OR o.original_price - o.coupon_discount <= 0)
-        AND settings.review_mode = 0
         AND settings.service_status = 'open'`,
     [String(reason || 'order_transferred_back').slice(0, 500), orderId, URGENT_ALERT_TYPE]
   )

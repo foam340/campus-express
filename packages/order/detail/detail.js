@@ -1,8 +1,10 @@
 const createPage = require('../../../utils/page')
 const store = require('../../../utils/store')
 const orderApi = require('../../../utils/order-api')
+const { offerCashier, offerWechatPayment, resumeCashier, suspendCashier } = require('../../../utils/xorpay-cashier')
 const { clearPrivateFileCache, downloadPrivateFiles } = require('../../../utils/private-file')
 const { ROUTES } = require('../../../config/constants')
+const useThreeStepDelivery = require('../../../config/index').wechatDirectPay === true
 
 const STEP_MAP = { waiting: 0, accepted: 1, picked: 2, delivering: 3, delivered: 4, completed: 5, cancelled: 0, disputed: 4 }
 
@@ -31,20 +33,27 @@ function withoutPrivateImages(order) {
 
 createPage({
   /* loading：无本地缓存、正在拉详情时显示骨架屏（加载失败就不再显示，留给 toast 提示） */
-  data: { order: null, loading: false, role: 'user', step: 0, isFood: false, deliveryImages: [], pendingDeliveryImages: [], contactInitial: '', canRequestCancel: false, showExceptionHint: false, canTransfer: false, sensitiveVisible: true, observationText: '', showPayQr: false, payQrImage: '', reviewMode: true, submitting: false, imageLoading: false, pendingScreenshotCount: 0, pendingDeliveryCount: 0, failedScreenshotCount: 0, failedDeliveryCount: 0, retryingImages: false },
+  data: { order: null, loading: false, role: 'user', step: 0, isFood: false, deliveryImages: [], pendingDeliveryImages: [], contactInitial: '', canRequestCancel: false, showExceptionHint: false, canTransfer: false, sensitiveVisible: true, observationText: '', showPayQr: false, payQrImage: '', useThreeStepDelivery, submitting: false, imageLoading: false, pendingScreenshotCount: 0, pendingDeliveryCount: 0, failedScreenshotCount: 0, failedDeliveryCount: 0, retryingImages: false },
   onLoad(query) {
     this.id = String(query.id || '')
     this.role = query.role === 'rider' ? 'rider' : 'user'
     this.explicitRole = query.role === 'rider'
     this.loadSequence = 0
-    // 审核模式改用本地缓存判断（app.js 启动时已从服务端同步），避免每次进详情页实时拉设置拖慢响应
-    this.setData({ reviewMode: store.getSettings().reviewMode !== false })
   },
-  onShow() { if (this.id) { this.refresh(); this.resumePaymentCheck() } },
+  onHide() { suspendCashier(this) },
+  onShow() {
+    if (!this.id) return
+    this.refresh()
+    this.resumePaymentCheck()
+    resumeCashier(this, orderApi.getOrder, order => {
+      if (order.status === 'cancelled') this.finishPaymentCancelled()
+      else this.finishPaymentSuccess()
+    })
+  },
   onUnload() { this.loadSequence += 1; this.imageSourceOrder = null },
   isCurrentLoad(sequence) { return !this.__pageUnloaded && sequence === this.loadSequence },
   retryImages() {
-    if (this.data.reviewMode || !this.data.sensitiveVisible || !this.data.order || this.data.imageLoading || this.data.retryingImages) return
+    if (!this.data.sensitiveVisible || !this.data.order || this.data.imageLoading || this.data.retryingImages) return
     if (!this.data.failedScreenshotCount && !this.data.failedDeliveryCount) return
     // 先重新核验订单权限，再重试图片；不能直接沿用转单前的私密地址。
     return this.refresh(true)
@@ -219,7 +228,7 @@ createPage({
     return Promise.resolve(order)
   },
   cancelWaiting() {
-    wx.showModal({ title: this.data.reviewMode ? '取消登记' : '取消订单', content: this.data.reviewMode ? '确定要取消该登记吗？' : '确定要取消该订单吗？取消后优惠券将退回', confirmColor: '#e8505b', success: result => {
+    wx.showModal({ title: '取消订单', content: '确定要取消该订单吗？取消后优惠券将退回', confirmColor: '#e8505b', success: result => {
       if (!result.confirm) return
       orderApi.cancelOrder(this.id).then(result => {
         if (!result || !result.order) throw new Error('CANCEL_FAILED')
@@ -248,7 +257,7 @@ createPage({
       const reason = choices[result.tapIndex]
       wx.showModal({
         title: '转单给其他骑手',
-        content: this.data.reviewMode ? '本单将放回接单大厅，其他骑手可重新接单。转单后不能立刻接回本单。' : `本单将放回接单大厅，其他骑手可重新接单。转单后你将失去本单收入${income > 0 ? `（¥${income}）` : ''}，且不能立刻接回本单。`,
+        content: `本单将放回接单大厅，其他骑手可重新接单。转单后你将失去本单收入${income > 0 ? `（¥${income}）` : ''}，且不能立刻接回本单。`,
         confirmText: '确认转单',
         confirmColor: '#e8505b',
         success: modal => {
@@ -266,10 +275,11 @@ createPage({
     // 防重入：骑手在网络慢时会连点，没有这个闸门每点一次就发一次请求。
     if (this.data.submitting) return
     const status = (this.data.order || {}).status
-    const action = status === 'accepted' ? 'picked' : status === 'picked' ? 'delivering' : ''
+    const action = status === 'accepted' ? (useThreeStepDelivery ? 'picked' : 'pickup_and_start')
+      : useThreeStepDelivery && status === 'picked' ? 'delivering' : ''
     if (!action) return
     this.setData({ submitting: true })
-    orderApi.updateRiderStatus(this.id, action).then(order => this.replaceOrder(order)).then(() => wx.showToast({ title: '操作成功', icon: 'success' }))
+    return orderApi.updateRiderStatus(this.id, action).then(order => this.replaceOrder(order)).then(() => wx.showToast({ title: '操作成功', icon: 'success' }))
       .catch(error => {
         // 失败后必须重拉一次：请求可能其实已在服务端生效、只是响应丢了，此时服务端状态已推进，
         // 而按钮还停在旧状态，再点只会一直吃 409「订单状态已变化」。重拉把按钮纠回正确状态。
@@ -300,7 +310,7 @@ createPage({
     // 整个上传期间屏幕上原本没有任何反馈，骑手以为没点上就反复点，每点一次整批图片重传一遍。
     // 这里自己盖一层遮罩，把上传那段空窗一并盖住（request 自己的遮罩会无缝接上，不会中途消失）。
     wx.showLoading({ title: '正在提交…', mask: true })
-    orderApi.updateRiderStatus(this.id, 'delivered', this.data.pendingDeliveryImages).then(order => {
+    return orderApi.updateRiderStatus(this.id, 'delivered', this.data.pendingDeliveryImages).then(order => {
       // 遮罩必须先关：wx.showModal 在遮罩未关闭时不会显示出来。
       wx.hideLoading()
       this.setData({ pendingDeliveryImages: [] })
@@ -332,7 +342,6 @@ createPage({
   },
   service() { wx.navigateTo({ url: `${ROUTES.service}?orderId=${encodeURIComponent(this.id)}` }) },
   retryPayment() {
-    if (this.data.reviewMode) return
     const order = this.data.order
     if (!order) return
     if (order.status !== 'unpaid') {
@@ -345,7 +354,11 @@ createPage({
       return Promise.resolve(app && app.settingsRefreshTask).catch(() => {}).then(() => params)
     }).then(params => {
       wx.hideLoading()
-      if (this.data.reviewMode) return
+      if (offerWechatPayment(this, params, order.id, {
+        refresh: orderApi.getOrder, confirm: orderApi.confirmWechatPayment,
+        onSettled: paid => paid.status === 'cancelled' ? this.finishPaymentCancelled() : this.finishPaymentSuccess()
+      })) return
+      if (offerCashier(this, params, order.id)) return
       const qrImage = params && (params.qrImageUrl || params.qrImage)
       if (!qrImage) {
         wx.showToast({ title: '支付服务暂不可用', icon: 'none' })
@@ -364,7 +377,7 @@ createPage({
     this.refresh()
   },
   previewPayQr() {
-    if (!this.data.reviewMode) wx.previewImage({ urls: [this.data.payQrImage] })
+    wx.previewImage({ urls: [this.data.payQrImage] })
   },
   startPaymentPolling() {
     let polls = 0

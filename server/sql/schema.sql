@@ -4,7 +4,9 @@ SET time_zone = '+00:00';
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   openid VARCHAR(64) NULL,
+  wechat_app_id VARCHAR(18) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
   unionid VARCHAR(64) NULL,
+  wechat_link_unionid VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
   nickname VARCHAR(80) NOT NULL DEFAULT '',
   phone VARCHAR(20) NOT NULL,
   building VARCHAR(16) NOT NULL DEFAULT '1',
@@ -15,10 +17,21 @@ CREATE TABLE IF NOT EXISTS users (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uk_users_openid (openid),
+  UNIQUE KEY uk_users_wechat_identity (openid, wechat_app_id),
+  KEY idx_users_wechat_link_unionid (wechat_link_unionid, wechat_app_id),
   KEY idx_users_phone (phone),
   KEY idx_users_status_created (status, created_at),
   KEY idx_users_campus (campus)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS mini_wechat_account_links (
+  app_id VARCHAR(18) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  openid VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (app_id, openid),
+  UNIQUE KEY uk_mini_wechat_link_user (user_id, app_id),
+  CONSTRAINT fk_mini_wechat_link_user FOREIGN KEY (user_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS admin_users (
@@ -70,6 +83,7 @@ CREATE TABLE IF NOT EXISTS riders (
   gender ENUM('male','female') NULL,
   student_id VARCHAR(40) NOT NULL,
   phone VARCHAR(20) NOT NULL,
+  phone_namespace VARCHAR(18) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
   campus VARCHAR(16) NOT NULL DEFAULT 'nanhai',
   email VARCHAR(128) NULL,
   status ENUM('approved','suspended') NOT NULL DEFAULT 'approved',
@@ -82,11 +96,28 @@ CREATE TABLE IF NOT EXISTS riders (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uk_riders_user (user_id),
-  UNIQUE KEY uk_riders_phone (phone),
+  UNIQUE KEY uk_riders_phone_namespace (phone, phone_namespace),
   UNIQUE KEY uk_riders_application (application_id),
   KEY idx_riders_status (status),
   CONSTRAINT fk_riders_user FOREIGN KEY (user_id) REFERENCES users(id),
   CONSTRAINT fk_riders_application FOREIGN KEY (application_id) REFERENCES rider_applications(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 每晚未送达提醒按骑手与北京时间日期去重；不存用户地址、电话或骑手邮箱。
+CREATE TABLE IF NOT EXISTS rider_daily_reminders (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  rider_id BIGINT UNSIGNED NOT NULL,
+  reminder_date DATE NOT NULL COMMENT '北京时间的提醒日期',
+  status ENUM('processing','sent','skipped','unknown','failed') NOT NULL,
+  order_count INT UNSIGNED NOT NULL DEFAULT 0,
+  result_code VARCHAR(80) NOT NULL DEFAULT '',
+  sent_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_rider_daily_reminder (rider_id, reminder_date),
+  KEY idx_rider_daily_reminders_status_created (status, created_at),
+  CONSTRAINT fk_rider_daily_reminders_rider FOREIGN KEY (rider_id) REFERENCES riders(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS rider_events (
@@ -205,6 +236,10 @@ CREATE TABLE IF NOT EXISTS orders (
   rider_income DECIMAL(10,2) NOT NULL,
   withhold_rider_income TINYINT(1) NOT NULL DEFAULT 0,
   payment_aoid VARCHAR(64) NULL,
+  payment_account ENUM('legacy','sole_proprietor','wechat_pay') NULL COMMENT '签单账号，NULL 为历史旧账号',
+  payment_method ENUM('native','cashier','jsapi') NOT NULL DEFAULT 'native',
+  payment_merchant_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  payment_closed_at DATETIME NULL,
   payment_expires_at DATETIME NULL,
   rider_id BIGINT UNSIGNED NULL,
   status ENUM('unpaid','waiting','accepted','picked','delivering','delivered','completed','cancelled','disputed') NOT NULL DEFAULT 'waiting',
@@ -218,6 +253,7 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
+  KEY idx_orders_wechat_close (payment_account, status, payment_merchant_id, payment_closed_at, cancelled_at),
   KEY idx_orders_user_created (user_id, created_at),
   KEY idx_orders_rider_status (rider_id, status),
   KEY idx_orders_status_created (status, created_at),
@@ -273,8 +309,7 @@ CREATE TABLE IF NOT EXISTS rider_experience_events (
   PRIMARY KEY (id),
   UNIQUE KEY uk_rider_experience_order_type (order_id, event_type),
   KEY idx_rider_experience_rider_created (rider_id, created_at),
-  CONSTRAINT fk_rider_experience_rider FOREIGN KEY (rider_id) REFERENCES riders(id),
-  CONSTRAINT fk_rider_experience_order FOREIGN KEY (order_id) REFERENCES orders(id)
+  CONSTRAINT fk_rider_experience_rider FOREIGN KEY (rider_id) REFERENCES riders(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS order_refunds (
@@ -455,7 +490,8 @@ CREATE TABLE IF NOT EXISTS platform_settings (
   commission_rate DECIMAL(5,2) NOT NULL,
   service_status ENUM('open','closed') NOT NULL DEFAULT 'open',
   service_notice VARCHAR(200) NOT NULL DEFAULT '节假日小程序暂停服务，恢复时间另行通知',
-  review_mode TINYINT(1) NOT NULL DEFAULT 0,
+  new_app_guest_browse TINYINT(1) NOT NULL DEFAULT 0,
+  review_mode TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Retired; retained for rollback compatibility',
   rider_experience_started_at DATETIME NULL,
   updated_by BIGINT UNSIGNED NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -1,15 +1,35 @@
 const crypto = require('crypto')
 const https = require('https')
 
-const XORPAY_AID = String(process.env.XORPAY_AID || '').trim()
-const XORPAY_SECRET = String(process.env.XORPAY_SECRET || '').trim()
+const LEGACY_PAYMENT_ACCOUNT = 'legacy'
+const SOLE_PROPRIETOR_ACCOUNT = 'sole_proprietor'
+const accountConfig = (aid, secret) => ({ aid: String(aid || '').trim(), secret: String(secret || '').trim() })
+const accounts = new Map([
+  [LEGACY_PAYMENT_ACCOUNT, accountConfig(process.env.XORPAY_AID, process.env.XORPAY_SECRET)],
+  [SOLE_PROPRIETOR_ACCOUNT, accountConfig(process.env.XORPAY_SOLE_PROPRIETOR_AID, process.env.XORPAY_SOLE_PROPRIETOR_SECRET)]
+])
+const activePaymentAccount = String(process.env.XORPAY_ACTIVE_ACCOUNT || LEGACY_PAYMENT_ACCOUNT).trim()
+const legacy = accounts.get(LEGACY_PAYMENT_ACCOUNT)
+const soleProprietor = accounts.get(SOLE_PROPRIETOR_ACCOUNT)
+const cashierCredentialsConfigured = Boolean(soleProprietor.aid && soleProprietor.secret)
 
-function requireCredentials() {
-  if (!XORPAY_AID || !XORPAY_SECRET) {
+if (!accounts.has(activePaymentAccount)) throw new Error('XORPAY_ACTIVE_ACCOUNT 配置无效')
+if (soleProprietor.aid || soleProprietor.secret || activePaymentAccount === SOLE_PROPRIETOR_ACCOUNT) {
+  // 回调没有 AID，两个并行账户必须能通过各自的签名区分。旧凭据还用于历史退款。
+  if (!legacy.aid || !legacy.secret || !soleProprietor.aid || !soleProprietor.secret ||
+      soleProprietor.aid === legacy.aid || soleProprietor.secret === legacy.secret) {
+    throw new Error('XorPay 双账号需配置两套不同且完整的收款凭据')
+  }
+}
+
+function requireCredentials(account) {
+  const credentials = accounts.get(account)
+  if (!credentials || !credentials.aid || !credentials.secret) {
     const error = new Error('XorPay 支付配置缺失')
     error.code = 'XORPAY_NOT_CONFIGURED'
     throw error
   }
+  return credentials
 }
 
 function md5(value) {
@@ -61,12 +81,8 @@ function postForm(pathname, params, operation) {
   })
 }
 
-function nativePaymentSign(name, price, orderId, notifyUrl) {
-  return md5(`${name}native${price}${orderId}${notifyUrl}${XORPAY_SECRET}`)
-}
-
-async function createNativePayment({ name, price, orderId, notifyUrl, orderUid, expireSeconds = 600 }) {
-  requireCredentials()
+async function createNativePayment({ name, price, orderId, notifyUrl, orderUid, expireSeconds = 600, account = LEGACY_PAYMENT_ACCOUNT }) {
+  const { aid, secret } = requireCredentials(account)
   const params = {
     name,
     pay_type: 'native',
@@ -74,27 +90,36 @@ async function createNativePayment({ name, price, orderId, notifyUrl, orderUid, 
     order_id: orderId,
     notify_url: notifyUrl,
     expire: String(expireSeconds),
-    sign: nativePaymentSign(name, price, orderId, notifyUrl)
+    sign: md5(`${name}native${price}${orderId}${notifyUrl}${secret}`)
   }
   if (orderUid) params.order_uid = String(orderUid)
-  return postForm(`/api/pay/${encodeURIComponent(XORPAY_AID)}`, params, '支付')
+  return postForm(`/api/pay/${encodeURIComponent(aid)}`, params, '支付')
 }
 
-function verifyPaymentCallback({ aoid, order_id, pay_price, pay_time, sign }) {
-  if (!XORPAY_SECRET || !sign) return false
-  const expected = md5(`${String(aoid || '')}${String(order_id || '')}${String(pay_price || '')}${String(pay_time || '')}${XORPAY_SECRET}`)
-  const actualBuffer = Buffer.from(String(sign).toLowerCase(), 'utf8')
-  const expectedBuffer = Buffer.from(expected, 'utf8')
-  return actualBuffer.length === expectedBuffer.length && crypto.timingSafeEqual(actualBuffer, expectedBuffer)
+// Give the cashier a signed order; the credential itself never leaves this module.
+function createCashierParams({ name, price, orderId, notifyUrl, expireSeconds }) {
+  const { aid, secret } = requireCredentials(SOLE_PROPRIETOR_ACCOUNT)
+  return { aid, name, pay_type: 'jsapi', price, order_id: orderId, notify_url: notifyUrl,
+    expire: String(expireSeconds), sign: md5(`${name}jsapi${price}${orderId}${notifyUrl}${secret}`) }
 }
 
-async function refundOrder(aoid, price) {
-  requireCredentials()
+function getPaymentCallbackAccount({ aoid, order_id, pay_price, pay_time, sign }) {
+  if (typeof sign !== 'string' || !/^[0-9a-f]{32}$/i.test(sign)) return null
+  const actual = Buffer.from(sign, 'hex')
+  const signedFields = `${String(aoid || '')}${String(order_id || '')}${String(pay_price || '')}${String(pay_time || '')}`
+  for (const [account, { secret }] of accounts) {
+    if (secret && crypto.timingSafeEqual(actual, Buffer.from(md5(signedFields + secret), 'hex'))) return account
+  }
+  return null
+}
+
+async function refundOrder(aoid, price, account = LEGACY_PAYMENT_ACCOUNT) {
+  const { secret } = requireCredentials(account)
   const refundPrice = String(price)
   return postForm(`/api/refund/${encodeURIComponent(aoid)}`, {
     price: refundPrice,
-    sign: md5(`${refundPrice}${XORPAY_SECRET}`)
+    sign: md5(`${refundPrice}${secret}`)
   }, '退款')
 }
 
-module.exports = { createNativePayment, refundOrder, verifyPaymentCallback }
+module.exports = { LEGACY_PAYMENT_ACCOUNT, SOLE_PROPRIETOR_ACCOUNT, activePaymentAccount, cashierCredentialsConfigured, createNativePayment, createCashierParams, refundOrder, getPaymentCallbackAccount }

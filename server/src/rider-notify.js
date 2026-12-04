@@ -93,7 +93,6 @@ async function queueNewOrderRiderEmail(executor, orderId) {
       WHERE o.id = ?
         AND o.status = 'waiting'
         AND o.rider_id IS NULL
-        AND settings.review_mode = 0
         AND settings.service_status = 'open'`,
     [NEW_ORDER_RIDER_EMAIL_TYPE, orderId]
   )
@@ -133,7 +132,6 @@ async function requeueNewOrderRiderEmail(executor, orderId, reason) {
         AND n.status = 'skipped'
         AND o.status = 'waiting'
         AND o.rider_id IS NULL
-        AND settings.review_mode = 0
         AND settings.service_status = 'open'`,
     [String(reason || 'order_transferred_back').slice(0, 500), orderId, NEW_ORDER_RIDER_EMAIL_TYPE]
   )
@@ -196,15 +194,15 @@ async function claimNotification(notificationId) {
 
     const campus = normalizeCampusLenient(order.campus)
     const [settingRows] = await connection.execute(
-      'SELECT review_mode, service_status FROM platform_settings WHERE campus = ? LIMIT 1',
+      'SELECT service_status FROM platform_settings WHERE campus = ? LIMIT 1',
       [campus]
     )
     const settings = settingRows[0]
-    if (!settings || Number(settings.review_mode) !== 0 || settings.service_status !== 'open') {
+    if (!settings || settings.service_status !== 'open') {
       await connection.execute(
         `UPDATE order_notifications
             SET status = 'pending', next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${NEW_ORDER_RIDER_RETRY_DELAY_MINUTES} MINUTE),
-                last_error = '审核模式或暂停服务期间暂缓提醒', updated_at = UTC_TIMESTAMP()
+                last_error = '暂停服务期间暂缓提醒', updated_at = UTC_TIMESTAMP()
           WHERE id = ?`,
         [notificationId]
       )
@@ -379,8 +377,7 @@ function notifyWithdrawalRequest(withdrawalId) {
                 DATE_FORMAT(DATE_ADD(w.requested_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:%i:%s') AS requested_cn
            FROM withdrawals w
            JOIN riders r ON r.id = w.rider_id
-           JOIN platform_settings settings ON settings.campus = r.campus
-          WHERE w.id = ? AND w.status = 'pending' AND settings.review_mode = 0
+          WHERE w.id = ? AND w.status = 'pending'
           LIMIT 1`,
         [withdrawalId]
       )

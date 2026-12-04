@@ -41,6 +41,19 @@ if (!/^wx[a-zA-Z0-9]{16}$/.test(wechatAppId)) throw new Error('WECHAT_APP_ID 配
 const wechatAppSecret = required('WECHAT_APP_SECRET')
 if (Buffer.byteLength(wechatAppSecret, 'utf8') < 16) throw new Error('WECHAT_APP_SECRET 配置无效')
 
+const wechatNewAppId = String(process.env.WECHAT_NEW_APP_ID || '').trim()
+const wechatNewAppSecret = String(process.env.WECHAT_NEW_APP_SECRET || '').trim()
+if ((wechatNewAppId || wechatNewAppSecret) &&
+    (!/^wx[a-zA-Z0-9]{16}$/.test(wechatNewAppId) || wechatNewAppId === wechatAppId || Buffer.byteLength(wechatNewAppSecret, 'utf8') < 16)) {
+  throw new Error('新小程序 AppID 或 AppSecret 配置无效')
+}
+
+const wechatAccountLinkEnabled = enabled('WECHAT_ACCOUNT_LINK_ENABLED')
+const wechatAccountLinkCaptureEnabled = enabled('WECHAT_ACCOUNT_LINK_CAPTURE_ENABLED', wechatAccountLinkEnabled)
+if ((wechatAccountLinkEnabled || wechatAccountLinkCaptureEnabled) && !wechatNewAppId) {
+  throw new Error('启用微信账号关联前必须配置新小程序')
+}
+
 const uploadDir = path.resolve(String(process.env.UPLOAD_DIR || path.join(__dirname, '..', 'uploads')))
 const urgentEmailEnabled = enabled('URGENT_EMAIL_ENABLED', false)
 const urgentEmail = urgentEmailEnabled
@@ -80,6 +93,10 @@ module.exports = Object.freeze({
   miniRegistrationExpiresIn,
   wechatAppId,
   wechatAppSecret,
+  wechatNewAppId,
+  wechatNewAppSecret,
+  wechatAccountLinkEnabled,
+  wechatAccountLinkCaptureEnabled,
   wechatRequestTimeout: integer('WECHAT_REQUEST_TIMEOUT', 8000, 3000, 20000),
   uploadDir,
   uploadMaxFileBytes: integer('UPLOAD_MAX_FILE_BYTES', 5 * 1024 * 1024, 128 * 1024, 10 * 1024 * 1024),

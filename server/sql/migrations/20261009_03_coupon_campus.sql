@@ -3,7 +3,7 @@
 -- 存量核验（2026-10-09）：coupon_campaigns 43 个全 scope='single'（南海运营期）；coupon_codes 2 条均 redeemed；
 --   user_coupons 871 张，按持有者 campus：nanhai 869 / shipai 2。
 -- 回填（方案 A）：user_coupons 按持有者 users.campus 精确回填（2 张石牌券归石牌）；campaigns/codes 回填 nanhai。
--- ⚠️ 一次性迁移，别重复跑。已备份三表（shared/backups/coupons-pre-campus-20261009.sql）。
+-- 一次性迁移。执行前备份受影响的表，不要重复执行。
 
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';

@@ -68,14 +68,14 @@ async function claimAlert(notificationId) {
     }
 
     const [settingRows] = await connection.execute(
-      'SELECT review_mode, service_status FROM platform_settings WHERE id = 1 LIMIT 1'
+      'SELECT service_status FROM platform_settings WHERE id = 1 LIMIT 1'
     )
     const settings = settingRows[0]
-    if (!settings || Number(settings.review_mode) !== 0 || settings.service_status !== 'open') {
+    if (!settings || settings.service_status !== 'open') {
       await connection.execute(
         `UPDATE order_notifications
             SET status = 'pending', next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${URGENT_ALERT_RETRY_DELAY_MINUTES} MINUTE),
-                last_error = '审核模式或暂停服务期间暂缓提醒', updated_at = UTC_TIMESTAMP()
+                last_error = '暂停服务期间暂缓提醒', updated_at = UTC_TIMESTAMP()
           WHERE id = ?`,
         [notificationId]
       )
@@ -113,7 +113,7 @@ async function recheckClaimedAlert(alert) {
   const [rows] = await pool.execute(
     `SELECT o.status AS order_status, o.rider_id, o.urgency, o.paid_amount,
             o.original_price, o.coupon_discount,
-            settings.review_mode, settings.service_status
+            settings.service_status
        FROM order_notifications notification
        JOIN orders o ON o.id = notification.order_id
        JOIN platform_settings settings ON settings.id = 1
@@ -124,7 +124,7 @@ async function recheckClaimedAlert(alert) {
   const current = rows[0]
   if (!current) return 'skip'
   if (current.order_status !== 'waiting' || current.rider_id || current.urgency !== 'urgent' || !hasCompletedPayment(current)) return 'skip'
-  if (Number(current.review_mode) !== 0 || current.service_status !== 'open') return 'defer'
+  if (current.service_status !== 'open') return 'defer'
   return 'send'
 }
 
@@ -134,7 +134,7 @@ async function releaseClaim(alert, action) {
       `UPDATE order_notifications
           SET status = 'pending', attempts = GREATEST(attempts - 1, 0),
               next_attempt_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${URGENT_ALERT_RETRY_DELAY_MINUTES} MINUTE),
-              processing_started_at = NULL, last_error = '审核模式或暂停服务期间暂缓提醒', updated_at = UTC_TIMESTAMP()
+              processing_started_at = NULL, last_error = '暂停服务期间暂缓提醒', updated_at = UTC_TIMESTAMP()
         WHERE id = ? AND status = 'processing'`,
       [alert.id]
     )

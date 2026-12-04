@@ -1,7 +1,5 @@
 const { reportError } = require('./errors')
 const theme = require('./theme')
-const store = require('./store')
-const state = require('./state')
 
 function sameDataValue(left, right) {
   if (left === right) return true
@@ -21,30 +19,7 @@ function createPage(definition) {
   source.data = Object.assign({
     pageMetaStyle: theme.getPageMetaStyle(),
     pageBackgroundColor: theme.getPageBackgroundColor()
-  }, source.data || {}, { reviewMode: store.getSettings().reviewMode !== false })
-  source.$syncReviewMode = function $syncReviewMode() {
-    const reviewMode = store.getSettings().reviewMode !== false
-    const changed = this.data.reviewMode !== reviewMode
-    const patch = { reviewMode }
-    // 刷新不改变已确认的展示模式；确认开启审核后才关闭财务弹窗。
-    if (reviewMode && !state.getState().reviewModeChecking) {
-      for (const key of ['showPayQr', 'showCouponSheet', 'showCouponGift']) {
-        if (this.data[key]) patch[key] = false
-      }
-    }
-    this.$setDataChanged(patch)
-    if (changed && typeof source.onReviewModeChanged === 'function') source.onReviewModeChanged.call(this, reviewMode)
-  }
-  source.$refreshReviewSettings = function $refreshReviewSettings() {
-    try {
-      const app = typeof getApp === 'function' ? getApp() : null
-      if (app && typeof app.refreshSettings === 'function') {
-        Promise.resolve(app.refreshSettings(true)).catch(() => {}).then(() => {
-          if (!this.__pageUnloaded) this.$syncReviewMode()
-        })
-      }
-    } catch (error) { reportError(error, 'page:reviewSettings', { silent: true }) }
-  }
+  }, source.data || {})
   source.$applyTheme = function $applyTheme() {
     const pageMetaStyle = theme.getPageMetaStyle()
     const pageBackgroundColor = theme.getPageBackgroundColor()
@@ -79,9 +54,6 @@ function createPage(definition) {
     this.__hideDisposers = new Set()
     this.__unloadDisposers = new Set()
     this.__pageUnloaded = false
-    this.$addUnloadDisposer(state.subscribe(() => this.$syncReviewMode(), current => `${current.reviewMode !== false}:${!!current.reviewModeChecking}`))
-    this.$refreshReviewSettings()
-    this.$syncReviewMode()
     theme.applyChrome()
     this.$applyTheme()
     if (typeof originalLoad === 'function') return originalLoad.call(this, query || {})
@@ -117,11 +89,9 @@ function createPage(definition) {
     if (includeUnload && this.__unloadDisposers) this.__unloadDisposers.clear()
   }
   source.onShow = function onShow() {
-    this.$refreshReviewSettings()
     theme.applyChrome()
     this.$applyTheme()
     const result = typeof originalShow === 'function' ? originalShow.call(this) : undefined
-    this.$syncReviewMode()
     this.$syncTabBar()
     return result
   }

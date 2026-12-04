@@ -1,6 +1,6 @@
 <page-meta page-style="{{pageMetaStyle}}" background-color="{{pageBackgroundColor}}" root-background-color="{{pageBackgroundColor}}" />
 <network-banner />
-<view wx:if="{{!reviewMode}}" class="page coupon-page">
+<view class="page coupon-page">
   <view class="coupon-hero">
     <view>
       <view class="hero-label">可用优惠券</view>
@@ -43,7 +43,6 @@
     <view>· 优惠券一次性使用，不兑现、不找零</view>
     <view>· 优惠最多抵扣至0元，0元订单无需发起微信支付</view>
     <view>· 未接单订单取消后，未过期优惠券会自动退回</view>
-    <view wx:if="{{!reviewMode}}">· 平台优惠不影响骑手的本单收入</view>
+    <view>· 平台优惠不影响骑手的本单收入</view>
   </view>
 </view>
-<view wx:else class="page coupon-page"><view class="card"><view class="section-title">功能暂未开放</view><view class="muted small">请稍后再试</view></view></view>

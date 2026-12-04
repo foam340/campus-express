@@ -1,5 +1,6 @@
 const { request } = require('./request')
 const session = require('./session')
+const config = require('../config/index')
 
 let loginPromise = null
 let bootstrapPromise = null
@@ -35,7 +36,7 @@ function login() {
   loginPromise = wxLogin().then(code => request({
     url: '/mini/auth/login',
     method: 'POST',
-    data: { code },
+    data: config.wechatDirectPay ? { code, appId: config.appId } : { code },
     skipAuth: true,
     retry: 0,
     showLoading: false,
@@ -82,28 +83,11 @@ function hasCompleteProfile(profile) {
     /^[1-8]栋$/.test(String(profile.building || '')) && /^\d{3,4}[A-Za-z]?$/.test(String(profile.room || ''))
 }
 
-function selectBootstrapProfile(localProfile, options) {
-  const source = options && typeof options === 'object' ? options : {}
-  const reviewProfile = source.reviewMode === true ? source.reviewProfile : null
-  if (hasCompleteProfile(reviewProfile)) return reviewProfile
-  return hasCompleteProfile(localProfile) ? localProfile : null
-}
-
-function resolveBootstrapOptions(options) {
-  const source = options && typeof options === 'object' ? options : {}
-  if (!source.ready || typeof source.ready.then !== 'function') return Promise.resolve(source)
-  return Promise.resolve(source.ready).then(resolved => Object.assign({}, source, resolved || {}, { ready: null }))
-}
-
-function bootstrap(localProfile, options) {
+function bootstrap(localProfile) {
   if (bootstrapPromise) return bootstrapPromise
-  // 微信登录与平台设置并行；只有未注册账号需要自动登记时，才等待设置决定是否使用审核资料。
-  const loginTask = login()
-  bootstrapPromise = Promise.all([loginTask, resolveBootstrapOptions(options)]).then(values => {
-    const result = values[0]
-    const bootstrapProfile = selectBootstrapProfile(localProfile, values[1])
-    if (result.registered) return result
-    return bootstrapProfile ? register(bootstrapProfile) : result
+  bootstrapPromise = login().then(result => {
+    if (result.registered || !hasCompleteProfile(localProfile)) return result
+    return register(localProfile)
   }).finally(() => {
     bootstrapPromise = null
   })
@@ -120,4 +104,4 @@ function updateProfile(profile) {
   }).then(result => result && result.user ? result.user : null)
 }
 
-module.exports = { bootstrap, login, register, selectBootstrapProfile, updateProfile }
+module.exports = { bootstrap, login, register, updateProfile }

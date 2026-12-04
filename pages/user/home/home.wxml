@@ -3,12 +3,14 @@
 <view class="page home-page">
   <view class="top-row">
     <view>
-      <view class="hello">你好，{{user.name}}</view>
-      <view class="address">{{user.building}}{{user.room}} <text class="change" bindtap="goProfile">修改</text></view>
+      <view class="hello">{{entryPending || entryUnavailable || guest ? '校园递小帮' : '你好，' + (user.name || '')}}</view>
+      <view class="address home-address">
+        <text wx:if="{{guest && !entryPending && !entryUnavailable}}">南海校区 · 访客浏览</text>
+        <block wx:elif="{{!entryPending && !entryUnavailable}}">{{user.building}}{{user.room}} <text class="change" bindtap="goProfile">修改</text></block>
+      </view>
     </view>
-    <!-- 下单时间窗，固定 08:00—20:00。注意别改回 closeTime：那是「最晚送达时间」(23:00)，两者不是一回事。
-         用户 2026-09-12 明确要求写死、以后不再改动；真要调窗口得手工回来改这一行 -->
-    <view class="service-pill">{{reviewMode ? '可登记时间 08:00—20:00' : '可下单时间 08:00—20:00'}}</view>
+    <!-- 这里展示下单时段；送达时限使用独立的 closeTime。 -->
+    <view wx:if="{{!entryPending && !entryUnavailable}}" class="service-pill">可下单时间 08:00—{{user.campus === 'shipai' ? '19:00' : '20:00'}}</view>
   </view>
 
   <view wx:if="{{serviceClosed}}" class="service-closed-banner">
@@ -19,16 +21,18 @@
   <view class="hero {{serviceClosed ? 'hero-closed' : ''}}" bindtap="goCreate">
     <view class="hero-copy">
       <view class="hero-kicker">CAMPUS EXPRESS</view>
-      <view class="hero-title">{{reviewMode ? '我要登记' : '快递代拿'}}</view>
-      <view class="hero-sub">{{reviewMode ? '添加取件凭证，登记一条快递信息' : '你有快递，我来跑腿'}}</view>
-      <view class="hero-action">{{serviceClosed ? '暂停服务' : (reviewMode ? '提交登记' : '现在下单')}}<text wx:if="{{!serviceClosed}}">→</text></view>
+      <view class="hero-title">快递代拿</view>
+      <view class="hero-sub">你有快递，我来跑腿</view>
+      <view class="hero-action {{entryPending && entryHint ? 'hero-action-pending' : ''}}" aria-disabled="{{entryPending}}">
+        {{serviceClosed ? '暂停服务' : entryUnavailable ? '重新连接' : entryPending && entryHint ? '正在连接' : '现在下单'}}<text wx:if="{{!serviceClosed}}" class="{{entryPending && entryHint ? 'hero-arrow-pending' : ''}}">→</text>
+      </view>
     </view>
     <!-- 右上角纸箱贴纸：新设计元素，纯装饰，随整卡一起响应 goCreate -->
-    <view wx:if="{{!reviewMode}}" class="hero-box">📦</view>
+    <view class="hero-box">📦</view>
   </view>
 
-  <!-- 外卖代取入口：仅华师南海 + 正常模式（非审核模式）展示（方案 §2/§4.1） -->
-  <view wx:if="{{showFoodEntry}}" class="hero hero-food" bindtap="goFoodCreate">
+  <!-- 外卖代取入口：仅华师南海展示（方案 §2/§4.1） -->
+  <view wx:if="{{showFoodEntry && !entryPending && !entryUnavailable}}" class="hero hero-food" bindtap="goFoodCreate">
     <view class="hero-copy">
       <view class="hero-kicker">FOOD DELIVERY</view>
       <view class="hero-title">外卖代取</view>
@@ -38,9 +42,16 @@
     <view class="hero-box">🍜</view>
   </view>
 
+  <view wx:if="{{guest && !entryPending && !entryUnavailable}}" class="card guest-guide">
+    <view class="section-title">先看看怎么下单</view>
+    <view class="address">上传取件截图，选择配送方式，骑手接单后送到指定地址。</view>
+    <view wx:if="{{guestSmallPrice}}" class="address">普通校内小件 ¥{{guestSmallPrice}} 起，实际费用按件数和配送方式计算。</view>
+    <view class="guest-guide-links"><text class="all-link" bindtap="goSample">取件截图示例</text><text class="all-link" bindtap="goSizeGuide">快递尺寸说明</text></view>
+  </view>
+  <block wx:elif="{{!entryPending && !entryUnavailable}}">
   <view class="section-head row between">
-    <view class="section-title">{{reviewMode ? '当前登记' : '当前订单'}}</view>
-    <view class="all-link" bindtap="goOrders">{{reviewMode ? '全部登记' : '全部订单'}}</view>
+    <view class="section-title">当前订单</view>
+    <view class="all-link" bindtap="goOrders">全部订单</view>
   </view>
 
   <view wx:if="{{activeOrder}}" class="card active-card" bindtap="goOrder">
@@ -60,8 +71,8 @@
     <view class="divider"></view>
     <view class="row between">
       <view>
-        <view class="deadline-label">{{reviewMode ? '预计完成' : '预计送达'}}</view>
-        <view class="deadline">{{reviewMode ? activeOrder.deadline : (activeOrder.deliveryDeadline || activeOrder.deadline)}}</view>
+        <view class="deadline-label">预计送达</view>
+        <view class="deadline">{{(activeOrder.deliveryDeadline || activeOrder.deadline)}}</view>
       </view>
       <view class="detail-btn">查看进度</view>
     </view>
@@ -82,21 +93,14 @@
     </view>
   </view>
   <view wx:else class="card empty-card">
-    <view class="empty-icon">{{reviewMode ? '✓' : '📭'}}</view>
-    <view class="strong">{{reviewMode ? '暂时没有进行中的登记' : '暂时没有进行中的订单'}}</view>
-    <view wx:if="{{reviewMode}}" class="muted small">有需要时，点击上方入口登记快递信息</view>
+    <view class="empty-icon">📭</view>
+    <view class="strong">暂时没有进行中的订单</view>
   </view>
+  </block>
 
-  <view wx:if="{{reviewMode}}" class="notice-card">
-    <view class="notice-icon">i</view>
-    <view>
-      <view class="strong">取件凭证仅用于本次登记核对</view>
-      <view class="muted small">凭证不公开展示，提交后仅工作人员可见</view>
-    </view>
-  </view>
 </view>
 
-<view wx:if="{{showCouponGift && !reviewMode}}" class="gift-mask" catchtouchmove="noop">
+<view wx:if="{{showCouponGift}}" class="gift-mask" catchtouchmove="noop">
   <view class="gift-modal">
     <view class="gift-head">
       <view class="gift-icon"><view class="gift-check">🎁</view></view>

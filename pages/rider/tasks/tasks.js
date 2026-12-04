@@ -18,7 +18,7 @@ const initialProgress = getRiderProgress(0)
 createPage({
   data: {
     recycleTasks: [], listTotal: 0, activeCount: 0, maxActiveOrders: initialProgress.maxActiveOrders,
-    riderProgress: initialProgress, reviewMode: true, loading: true, hasMore: false,
+    riderProgress: initialProgress, loading: true, hasMore: false,
     listWidth: viewport.width, listHeight: viewport.height, listItemHeight: itemHeight, listItemGap: itemGap
   },
   onReady() {
@@ -38,8 +38,7 @@ createPage({
     this.riderProgress = riderProgress
     this.$setDataChanged({
       riderProgress,
-      maxActiveOrders: riderProgress.maxActiveOrders,
-      reviewMode: store.getSettings().reviewMode !== false
+      maxActiveOrders: riderProgress.maxActiveOrders
     })
     this.refresh()
   },

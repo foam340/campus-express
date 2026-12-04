@@ -46,7 +46,7 @@ npm run build:prod
 
 构建输出到 `dist/development`、`dist/test`、`dist/production`。在微信开发者工具中导入对应目录。
 
-环境配置位于 `config/env.dev.js`、`config/env.test.js`、`config/env.prod.js`；微信项目配置位于 `project.config.json`。独立部署时应填写自己的微信 AppID 和合法 HTTPS 域名。
+环境配置位于 `config/env.dev.js`、`config/env.test.js`、`config/env.prod.js`；微信项目配置位于 `project.config.json`。公开副本使用占位 AppID、HTTPS 域名和客服素材。`npm run check` 可直接使用示例配置；生产构建会拒绝占位值。独立部署时在私有副本里配置小程序和管理台各自的目标 HTTPS 域名、小程序 AppID 和客服素材；不要提交实值。微信直付构建用 `WECHAT_NEW_APP_ID` 配合 `npm run build:wechat:preview`，先在独立目录核验，再放到 `dist/production`；不要用传统 `npm run build:prod` 覆盖新版产物。
 
 ## Web 管理台
 
@@ -72,7 +72,7 @@ npm run build:admin:prod
 
 将 `server/.env.example` 复制为 `server/.env`，在本机或部署环境中填写数据库、微信、JWT、支付和 SMTP 参数。示例中的 `REPLACE_WITH_...` 均为占位符；管理台与小程序的 JWT 密钥应分别设置。
 
-后端从 `server/.env` 读取配置。客户端使用的微信 AppID、域名和客服信息属于公开配置，服务端的 AppSecret、数据库密码、JWT 密钥和支付签名密钥不放在客户端。
+后端从 `server/.env` 读取配置。部署时在本地填写小程序 AppID、合法域名和客服配置，并替换示例素材。AppSecret、数据库密码、JWT 密钥和支付签名密钥只能放在服务端运行环境。
 
 新数据库的结构定义位于 `server/sql/schema.sql`，历史版本变更位于 `server/sql/migrations/`，对应回滚脚本位于 `server/sql/rollbacks/`。请结合目标数据库的版本选择初始化及升级步骤；历史迁移包含不可重复执行的数据结构变更。
 
@@ -80,7 +80,7 @@ npm run build:admin:prod
 npm --prefix server start
 ```
 
-服务默认监听 `127.0.0.1:5500`，健康检查为 `GET /health`。独立部署时需同时调整前端 API 域名、管理台 CORS 来源及 `server/src/routes/payments.js` 中的支付回调地址。
+服务默认监听 `127.0.0.1:5500`，健康检查为 `GET /health`。独立部署时需同时调整前端 API 域名、管理台 CORS 来源及 运行环境的支付回调地址（微信直付用 `WECHAT_PAY_NOTIFY_URL`，XorPay 新签单用 `XORPAY_NOTIFY_URL`）。若在自己的部署中重新启用 XorPay 新签单，须同时设置该 HTTPS 回调地址，路径为 `/mini/payment/callback`；存量回调和退款不要求这个新变量。
 
 `server/ecosystem.config.cjs` 为 PM2 配置，`deploy/*.conf.example` 提供 Nginx 参考配置；运行用户、Node 路径、上传目录和 HTTPS 证书需与部署环境一致。
 
@@ -93,10 +93,10 @@ npm run build:prod
 npm run build:admin:prod
 ```
 
-`check` 包含小程序静态检查、管理台与后端校验、上传及限流回归和单元检查。审核模式的注册、订单语义和收入展示有专门校验约束。
+`check` 包含小程序静态检查、管理台与后端校验、上传及限流回归和单元检查。回归覆盖访客权限、骑手审核和履约、支付及退款兼容；不发起真实业务操作。
 
 ## 仓库内容说明
 
-此仓库是从运行项目整理出的独立副本，保留业务源码、锁文件、数据库结构与迁移、构建脚本和项目图片。图片与公开客服信息按项目原配置保留。
+此仓库是从运行项目整理出的独立副本，保留业务源码、锁文件、数据库结构与迁移、构建脚本和项目图片。客服联系方式、二维码和取件截图使用重新生成的示例；不包含原客服素材或个人资料。
 
 仓库包含经审查的脱敏交接文档；私有 `.env`、开发者工具个人配置、线上专用 Nginx 配置、数据库备份、日志、一次性运维脚本、内部运行记录、工具记忆、依赖目录及构建产物不随仓库上传。`.gitignore` 只对白名单中的脱敏交接文件放行，其余私有交接仍排除；环境配置只提供不含真实密钥的 `.env.example`。

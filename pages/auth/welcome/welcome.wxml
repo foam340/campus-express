@@ -14,22 +14,13 @@
   </view>
 
   <view class="form-panel">
-    <view wx:if="{{!reviewMode}}" class="field selectable-field" bindtap="promptCampusSelection" role="button" aria-label="选择所在校区">
+    <view class="field selectable-field" bindtap="promptCampusSelection" role="button" aria-label="选择所在校区">
       <view class="field-icon blue-icon"><image src="/assets/icons/field-building.png" /></view>
       <view class="field-body">
         <text>所在校区</text>
         <view class="picker-line"><view class="picker-value">{{campusLabels[campusIndex]}}</view><view class="select-hint">点击选择<view class="down-caret"></view></view></view>
       </view>
     </view>
-    <picker wx:else range="{{campusLabels}}" value="{{campusIndex}}" bindchange="chooseCampus">
-      <view class="field selectable-field">
-        <view class="field-icon blue-icon"><image src="/assets/icons/field-building.png" /></view>
-        <view class="field-body">
-          <text>所在校区</text>
-          <view class="picker-line"><view class="picker-value">{{campusLabels[campusIndex]}}</view><view class="select-hint">点击选择<view class="down-caret"></view></view></view>
-        </view>
-      </view>
-    </picker>
     <view class="field">
       <view class="field-icon blue-icon"><image src="/assets/icons/field-user.png" /></view>
       <view class="field-body"><text>你的称呼</text><input maxlength="12" placeholder="例如：小林" bindinput="inputName" /></view>
@@ -68,9 +59,10 @@
         <view class="field-body"><text>门牌号</text><input maxlength="5" placeholder="例如：421 或 401A" bindinput="inputRoom" /><view class="field-helper">首位表示楼层，套间可加1位字母</view></view>
       </view>
     </block>
-    <view class="agree" bindtap="toggleAgree"><view class="check {{agreed?'checked':''}}">{{agreed?'✓':''}}</view><text>我已阅读并同意<text class="link-text" catchtap="showRulesTip">《用户服务规则》</text>和<text class="link-text" catchtap="showRulesTip">《隐私说明》</text></text></view>
+    <view class="agree" bindtap="toggleAgree"><view class="check {{agreed?'checked':''}}">{{agreed?'✓':''}}</view><text>我已阅读并同意<text class="link-text" catchtap="showRulesTip">《用户服务规则》</text>和<text class="link-text" catchtap="showPrivacy">《隐私说明》</text></text></view>
     <view class="enter-btn {{submitting?'button-disabled':''}}" bindtap="enter">{{submitting?'正在注册…':'完成注册'}}</view>
   </view>
 
+  <view wx:if="{{canBrowse}}" class="privacy-note" bindtap="returnToBrowse" role="button">暂不填写，返回浏览</view>
   <view class="privacy-note"><text>锁</text> 取件截图、手机号和门牌号仅在骑手接单后展示</view>
 </view>

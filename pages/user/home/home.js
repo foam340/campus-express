@@ -5,15 +5,15 @@ const { createShareMessage } = require('../../../utils/share')
 const { formatExpiryDate } = require('../../../utils/format')
 const { ROUTES } = require('../../../config/constants')
 const modeStore = require('../../../utils/mode')
+const { wechatDirectPay } = require('../../../config/index')
 
 const HOME_FRESH_MS = 5 * 1000
+const ENTRY_HINT_DELAY_MS = 300
 
 function getHomeShareOptions() {
-  const normalMode = store.getSettings().reviewMode === false
   return {
-    title: normalMode ? '快递到宿舍，少跑一趟路' : '校园快递代拿，送到宿舍门口',
-    imageUrl: normalMode
-      ? '/assets/share-cover-refined.jpg' : '/assets/share-cover.jpg'
+    title: '快递到宿舍，少跑一趟路',
+    imageUrl: '/assets/share-cover-refined.jpg'
   }
 }
 
@@ -25,37 +25,72 @@ function setLastCouponSeenAt(value) {
   wx.setStorageSync('campus_last_coupon_seen', value)
 }
 
-// 外卖代取入口：仅华师南海 + 正常模式（非审核模式）展示（方案 §2/§4.1）。
-function canShowFoodEntry(user, reviewMode) {
-  return reviewMode === false && Boolean(user && user.campus === 'nanhai')
+// 外卖代取入口：仅华师南海展示（方案 §2/§4.1）。
+function canShowFoodEntry(user) {
+  return Boolean(user && user.campus === 'nanhai')
 }
 
 createPage({
   data: {
     user: {}, activeOrder: null, settings: {}, serviceClosed: false, serviceNotice: '',
-    reviewMode: store.getSettings().reviewMode !== false,
     showFoodEntry: false,
     showCouponGift: false, couponGifts: [],
-    homeLoading: false
+    guest: false, guestSmallPrice: '', homeLoading: false, entryPending: !!wechatDirectPay, entryUnavailable: false, entryHint: false
   },
   onShow() {
-    modeStore.setMode('user')
     const app = getApp()
-    const authentication = app && app.authReady ? app.authReady : Promise.resolve(null)
-    Promise.resolve(authentication).catch(() => null).then(() => this.refreshHome())
+    const authentication = app && (wechatDirectPay ? (app.entryReady || app.refreshGuestEntry()) : app.authReady)
+    if (!wechatDirectPay) modeStore.setMode('user')
+    return this.waitForEntry(authentication)
   },
+  waitForEntry(authentication) {
+    // Keep the public homepage shell visible. A short request need not show loading text.
+    const entry = {}
+    this.homeEntry = entry
+    if (this.data.entryPending && !this.data.entryHint) {
+      this.$setTimeout(() => {
+        if (this.homeEntry === entry && this.data.entryPending) this.$setDataChanged({ entryHint: true })
+      }, ENTRY_HINT_DELAY_MS)
+    }
+    return Promise.resolve(authentication).catch(() => null).then(() => {
+      if (this.homeEntry !== entry) return
+      this.homeEntry = null
+      return this.refreshHome()
+    })
+  },
+  onHide() { this.homeEntry = null },
+  onUnload() { this.homeEntry = null },
   refreshHome() {
-    if (!store.isRegistrationComplete()) { wx.reLaunch({ url:ROUTES.welcome }); return }
+    const app = getApp()
+    if (!store.isRegistrationComplete()) {
+      if (wechatDirectPay && app && app.guestEntryUnavailable) {
+        this.$setDataChanged({ entryPending: false, entryUnavailable: true, entryHint: false })
+        return
+      }
+      if (!wechatDirectPay || !app || !app.guestBrowseEnabled) { wx.reLaunch({ url: ROUTES.welcome }); return }
+      app.newHomeInitialized = true
+      modeStore.setMode('user')
+      const settings = store.getSettings('nanhai')
+      const price = Number(settings.itemPricing?.small?.campus)
+      this.$setDataChanged({ entryPending: false, entryUnavailable: false, entryHint: false, guest: true, user: {}, activeOrder: null, showCouponGift: false, couponGifts: [],
+        settings, showFoodEntry: true, serviceClosed: settings.serviceStatus === 'closed', serviceNotice: settings.serviceNotice || '',
+        homeLoading: false, guestSmallPrice: Number.isFinite(price) && price > 0 ? price.toFixed(2) : '' })
+      return
+    }
+    if (wechatDirectPay && app && !app.newHomeInitialized) {
+      app.newHomeInitialized = true
+      if (modeStore.getMode() === 'rider' && store.getUser()?.riderApproved) { wx.switchTab({ url: ROUTES.riderHall }); return }
+    }
+    modeStore.setMode('user')
     const user = store.getUser()
     if (!user) { wx.reLaunch({ url:ROUTES.welcome }); return }
     const settings = store.getSettings()
     const cached = store.getOrders()
     this.$setDataChanged({
-      user,
+      entryPending: false, entryUnavailable: false, entryHint: false, guest: false, user,
       activeOrder: cached.find(item => !['completed','cancelled'].includes(item.status)) || null,
       settings,
-      reviewMode: settings.reviewMode !== false,
-      showFoodEntry: canShowFoodEntry(user, settings.reviewMode !== false),
+      showFoodEntry: canShowFoodEntry(user),
       serviceClosed: settings.serviceStatus === 'closed',
       serviceNotice: settings.serviceNotice || ''
     })
@@ -70,8 +105,7 @@ createPage({
       this.$setDataChanged({
         activeOrder,
         settings: nextSettings,
-        reviewMode: nextSettings.reviewMode !== false,
-        showFoodEntry: canShowFoodEntry(user, nextSettings.reviewMode !== false),
+        showFoodEntry: canShowFoodEntry(user),
         serviceClosed: nextSettings.serviceStatus === 'closed',
         serviceNotice: nextSettings.serviceNotice || ''
       })
@@ -80,11 +114,15 @@ createPage({
     }).catch(() => {}).finally(() => { this.homeRefreshTask = null; this.setData({ homeLoading: false }) })
     return this.homeRefreshTask
   },
+  retryEntry() {
+    const app = getApp()
+    if (this.data.entryPending) return
+    this.$setDataChanged({ entryPending: true, entryUnavailable: false, entryHint: true })
+    return this.waitForEntry(app.refreshGuestEntry())
+  },
   checkCouponGifts(coupons) {
-    if (this.data.reviewMode) return Promise.resolve()
     const source = Array.isArray(coupons) ? Promise.resolve(coupons) : orderApi.listCoupons()
     return source.then(items => {
-      if (this.data.reviewMode) return
       const lastSeen = getLastCouponSeenAt()
       const fresh = items.filter(item => {
         return item.status === 'available' && item.campaignId && item.createdAtMs > lastSeen
@@ -99,25 +137,35 @@ createPage({
       }
     }).catch(() => {})
   },
-  onReviewModeChanged(reviewMode) {
-    this.setData({ showFoodEntry: canShowFoodEntry(this.data.user, reviewMode) })
-    if (!reviewMode && store.isRegistrationComplete()) this.checkCouponGifts()
-  },
   dismissCouponGift() {
     this.setData({ showCouponGift: false, couponGifts: [] })
   },
   noop() {},
   goCreate() {
+    if (this.data.entryPending) {
+      this.$setDataChanged({ entryHint: true })
+      return
+    }
+    if (this.data.entryUnavailable) return this.retryEntry()
     if (this.data.serviceClosed) {
       wx.showModal({ title: '暂停服务', content: this.data.serviceNotice || '节假日小程序暂停服务，恢复时间另行通知', showCancel: false })
       return
     }
-    // 下单页已按校区配置合一（校内/校外开关、驿站、自由地址、审核模式均由下单页按 campus 渲染）。
+    if (this.data.guest) return this.goRegister('express')
+    // 下单页已按校区配置合一（校内/校外开关、驿站、自由地址均由下单页按 campus 渲染）。
     wx.navigateTo({ url: ROUTES.createOrder })
   },
   goFoodCreate() {
+    if (this.data.entryPending || this.data.entryUnavailable) return this.goCreate()
+    if (this.data.guest) {
+      if (this.data.serviceClosed) return this.goCreate()
+      return this.goRegister('food')
+    }
     wx.navigateTo({ url: ROUTES.foodCreate })
   },
+  goRegister(next) { wx.navigateTo({ url: ROUTES.welcome + '?next=' + next }) },
+  goSample() { wx.navigateTo({ url: ROUTES.samplePickup }) },
+  goSizeGuide() { wx.navigateTo({ url: ROUTES.sizeGuide }) },
   goOrder() { if (this.data.activeOrder) wx.navigateTo({ url:`${ROUTES.orderDetail}?id=${encodeURIComponent(this.data.activeOrder.id)}&role=user` }) },
   goOrders() { wx.switchTab({ url:ROUTES.orders }) },
   goProfile() { wx.switchTab({ url:ROUTES.profile }) },

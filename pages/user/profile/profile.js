@@ -7,17 +7,30 @@ const { getRiderProgress } = require('../../../utils/rider-level')
 const theme = require('../../../utils/theme')
 const modeStore = require('../../../utils/mode')
 const validators = require('../../../utils/validators')
+const { wechatDirectPay } = require('../../../config/index')
 
 const initialProgress = getRiderProgress(0)
 const PROFILE_FRESH_MS = 30 * 1000
 
 createPage({
-  data: { appVersion:APP_VERSION, user: {}, riderProgress: initialProgress, mode: 'user', avatar: '用', couponCount: 0, showRules: false, rulesTab: 'terms', reviewMode: true, closeTime: '20:00', themePref: 'system', riderEmail: '', savingEmail: false },
+  data: { guest: false, appVersion:APP_VERSION, user: {}, riderProgress: initialProgress, mode: 'user', avatar: '用', couponCount: 0, showRules: false, rulesTab: 'terms', closeTime: '20:00', themePref: 'system', riderEmail: '', savingEmail: false },
   onShow() {
+    if (wechatDirectPay) {
+      const app = getApp()
+      return Promise.resolve(app && (app.entryReady || app.authReady)).then(() => this.refreshProfile())
+    }
+    return this.refreshProfile()
+  },
+  refreshProfile() {
+    if (wechatDirectPay && !store.isRegistrationComplete()) {
+      modeStore.setMode('user')
+      this.$setDataChanged({ guest: true, user: {}, mode: 'user', avatar: '访', couponCount: 0, riderEmail: '', themePref: theme.getPreference() })
+      return
+    }
     const user = store.getUser() || {}
     const mode = modeStore.getMode()
     const settings = store.getSettings()
-    this.$setDataChanged({ user, riderProgress:getRiderProgress(user.riderProgress || user), avatar:(user.name || '').charAt(0), mode, reviewMode: settings.reviewMode !== false, closeTime: settings.closeTime || '20:00', themePref: theme.getPreference(), riderEmail: user.riderEmail || '' })
+    this.$setDataChanged({ guest: false, user, riderProgress:getRiderProgress(user.riderProgress || user), avatar:(user.name || '').charAt(0), mode, closeTime: settings.closeTime || '20:00', themePref: theme.getPreference(), riderEmail: user.riderEmail || '' })
     if (mode !== 'rider' && (!this.couponsRefreshedAt || Date.now() - this.couponsRefreshedAt >= PROFILE_FRESH_MS)) {
       if (!this.couponRefreshTask) {
         this.couponRefreshTask = orderApi.listCoupons().then(items => {
@@ -26,30 +39,45 @@ createPage({
         }).catch(() => {}).finally(() => { this.couponRefreshTask = null })
       }
     }
-    if (mode === 'rider' && user.riderApproved) {
-      if (this.riderProfileRefreshedAt && Date.now() - this.riderProfileRefreshedAt < PROFILE_FRESH_MS) return
-      orderApi.getCurrentUser().then(remoteUser => {
-        if (!remoteUser) return
-        this.riderProfileRefreshedAt = Date.now()
-        store.setUser(Object.assign({}, store.getUser() || {}, remoteUser))
-        const refreshedUser = store.getUser() || {}
-        this.$setDataChanged({
-          user: refreshedUser,
-          riderProgress: getRiderProgress(refreshedUser.riderProgress || refreshedUser),
-          avatar: (refreshedUser.name || '').charAt(0)
-        })
-      }).catch(() => {})
-    }
+    if (wechatDirectPay || (mode === 'rider' && user.riderApproved)) return this.refreshRiderProfile()
   },
-  switchRider() {
-    if (!getRiderAccess(this.data.user).allowed) { wx.navigateTo({ url:ROUTES.riderApply }); return }
+  refreshRiderProfile(force = false) {
+    const userId = store.getUser()?.id
+    if (!userId) return Promise.resolve(null)
+    if (this.riderProfileTask && this.riderProfileTask.userId === userId) return this.riderProfileTask.promise
+    if (!force && this.riderProfileFreshId === userId && Date.now() - this.riderProfileRefreshedAt < PROFILE_FRESH_MS) {
+      return Promise.resolve(store.getUser())
+    }
+    const task = { userId }
+    task.promise = orderApi.getCurrentUser({ silentErrors: wechatDirectPay && !force }).then(remoteUser => {
+      const current = store.getUser()
+      if (!remoteUser || remoteUser.id !== userId || current?.id !== userId) return null
+      const user = store.setUser(Object.assign({}, current, remoteUser))
+      this.riderProfileFreshId = userId
+      this.riderProfileRefreshedAt = Date.now()
+      this.$setDataChanged({ user, riderProgress: getRiderProgress(user.riderProgress || user), avatar: (user.name || '').charAt(0) })
+      return user
+    }).catch(() => null).finally(() => { if (this.riderProfileTask === task) this.riderProfileTask = null })
+    this.riderProfileTask = task
+    return task.promise
+  },
+  async switchRider() {
+    if (this.data.guest) return this.goLogin('rider')
+    const current = store.getUser()
+    const user = wechatDirectPay ? await this.refreshRiderProfile(true) : this.data.user
+    if (wechatDirectPay && (!user || store.getUser()?.id !== current?.id)) return
+    if (!getRiderAccess(user).allowed) { wx.navigateTo({ url:ROUTES.riderApply }); return }
     modeStore.setMode('rider'); wx.switchTab({ url:ROUTES.riderHall })
   },
   switchUser() { modeStore.setMode('user'); wx.switchTab({ url:ROUTES.home }) },
-  applyRider() { wx.navigateTo({ url:ROUTES.riderApply }) },
+  goLogin(next) { wx.navigateTo({ url: ROUTES.welcome + '?next=' + (next === 'rider' ? 'rider' : 'profile') }) },
+  applyRider() {
+    if (this.data.guest) return this.goLogin('rider')
+    wx.navigateTo({ url:ROUTES.riderApply })
+  },
   service() { wx.navigateTo({ url:ROUTES.service }) },
-  wallet() { if (!this.data.reviewMode) wx.navigateTo({ url:ROUTES.wallet }) },
-  openCoupons() { if (!this.data.reviewMode) wx.navigateTo({ url:ROUTES.coupons }) },
+  wallet() { wx.navigateTo({ url:ROUTES.wallet }) },
+  openCoupons() { wx.navigateTo({ url:ROUTES.coupons }) },
   openFeedback() { wx.navigateTo({ url:ROUTES.feedback }) },
   openRules() { this.setData({ showRules: true, rulesTab: 'terms' }) },
   closeRules() { this.setData({ showRules: false }) },

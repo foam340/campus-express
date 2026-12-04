@@ -2,13 +2,14 @@ const { pool, transaction } = require('./db')
 const { deleteUpload } = require('./uploads')
 
 // 定期清理已取消订单：删除「取消超过 7 天」的 cancelled 订单及其关联数据
-// （售后、退款流水、附件、通知、骑手经验事件），并删除附件对应的磁盘文件，
-// 释放数据库与磁盘空间。仅针对 cancelled 状态，不影响其他订单。
+// （售后、退款流水、附件、通知），并删除附件对应的磁盘文件；保留骑手已获得的经验流水。
+// 微信直付取消记录暂不删，待确定对账、关单和退款留存策略。
 async function cleanupCancelledOrders() {
   const [orders] = await pool.query(
     `SELECT id FROM orders
       WHERE status = 'cancelled' AND cancelled_at IS NOT NULL
         AND cancelled_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)
+        AND (payment_account IS NULL OR payment_account <> 'wechat_pay')
       ORDER BY cancelled_at ASC
       LIMIT 200`
   )
@@ -41,7 +42,6 @@ async function deleteCancelledOrder(orderId) {
     // 按外键依赖顺序删除关联记录（子表在前，主表最后）
     await connection.execute('DELETE FROM order_attachments WHERE order_id = ?', [orderId])
     await connection.execute('DELETE FROM order_notifications WHERE order_id = ?', [orderId])
-    await connection.execute('DELETE FROM rider_experience_events WHERE order_id = ?', [orderId])
     await connection.execute('DELETE FROM order_refunds WHERE order_id = ?', [orderId])
     await connection.execute('DELETE FROM after_sales WHERE order_id = ?', [orderId])
     await connection.execute('DELETE FROM order_transfers WHERE order_id = ?', [orderId])

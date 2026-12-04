@@ -16,31 +16,31 @@ function seedState() {
   const now = Date.now()
   return {
     orders: [
-      { id:'KD20260714000018', contactName:'林同学', phone:'13800009718', building:'7栋', room:'421', pieces:3, isLarge:false, urgency:'today', urgencyText:'今天', status:'delivering', statusText:'配送中', originalPrice:2.5, paidAmount:.5, riderName:'张同学', createdAtMs:now-42*60000, deadlineAtMs:now+4*3600000 },
-      { id:'KD20260714000017', contactName:'陈同学', phone:'13600005521', building:'3栋', room:'612', pieces:2, isLarge:true, urgency:'urgent', urgencyText:'很急', status:'waiting', statusText:'待接单', originalPrice:5.5, paidAmount:5.5, riderName:'', createdAtMs:now-18*60000, deadlineAtMs:now+42*60000 },
-      { id:'KD20260714000016', contactName:'周同学', phone:'13500001890', building:'8栋', room:'208', pieces:1, isLarge:false, urgency:'tomorrow', urgencyText:'明天', status:'waiting', statusText:'待接单', originalPrice:1, paidAmount:1, riderName:'', createdAtMs:now-55*60000, deadlineAtMs:now+24*3600000 },
-      { id:'KD20260714000015', contactName:'王同学', phone:'13700004628', building:'6栋', room:'315', pieces:2, isLarge:false, urgency:'today', urgencyText:'今天', status:'accepted', statusText:'已接单', originalPrice:2, paidAmount:2, riderName:'小林', createdAtMs:now-92*60000, deadlineAtMs:now+4*3600000 },
-      { id:'KD20260713000014', contactName:'许同学', phone:'13200003118', building:'1栋', room:'123', pieces:1, isLarge:false, urgency:'today', urgencyText:'今天', status:'completed', statusText:'已完成', originalPrice:1.5, paidAmount:0, riderName:'李同学', incomeFrozenAtMs:now-8*3600000, createdAtMs:now-20*3600000, deadlineAtMs:now-18*3600000 },
-      { id:'KD20260713000013', contactName:'赵同学', phone:'13100001276', building:'4栋', room:'502', pieces:4, isLarge:true, urgency:'today', urgencyText:'今天', status:'disputed', statusText:'售后中', originalPrice:5, paidAmount:5, riderName:'黄同学', withholdRiderIncome:true, createdAtMs:now-23*3600000, deadlineAtMs:now-21*3600000 },
-      { id:'KD20260713000012', contactName:'郭同学', phone:'13300006629', building:'2栋', room:'308', pieces:1, isLarge:false, urgency:'urgent', urgencyText:'很急', status:'cancelled', statusText:'已取消', originalPrice:3, paidAmount:3, riderName:'', createdAtMs:now-25*3600000, deadlineAtMs:now-24*3600000 },
-      { id:'KD20260712000011', contactName:'何同学', phone:'13400002021', building:'5栋', room:'417', pieces:2, isLarge:false, urgency:'tomorrow', urgencyText:'明天', status:'completed', statusText:'已完成', originalPrice:1.5, paidAmount:1.5, riderName:'张同学', incomeFrozenAtMs:now-32*3600000, settledAtMs:now-8*3600000, createdAtMs:now-46*3600000, deadlineAtMs:now-22*3600000 }
+      { id:'KD20260714000018', contactName:'林同学', phone:'19900000001', building:'7栋', room:'421', pieces:3, isLarge:false, urgency:'today', urgencyText:'今天', status:'delivering', statusText:'配送中', originalPrice:2.5, paidAmount:.5, riderName:'张同学', createdAtMs:now-42*60000, deadlineAtMs:now+4*3600000 },
+      { id:'KD20260714000017', contactName:'陈同学', phone:'19900000002', building:'3栋', room:'612', pieces:2, isLarge:true, urgency:'urgent', urgencyText:'很急', status:'waiting', statusText:'待接单', originalPrice:5.5, paidAmount:5.5, riderName:'', createdAtMs:now-18*60000, deadlineAtMs:now+42*60000 },
+      { id:'KD20260714000016', contactName:'周同学', phone:'19900000003', building:'8栋', room:'208', pieces:1, isLarge:false, urgency:'tomorrow', urgencyText:'明天', status:'waiting', statusText:'待接单', originalPrice:1, paidAmount:1, riderName:'', createdAtMs:now-55*60000, deadlineAtMs:now+24*3600000 },
+      { id:'KD20260714000015', contactName:'王同学', phone:'19900000004', building:'6栋', room:'315', pieces:2, isLarge:false, urgency:'today', urgencyText:'今天', status:'accepted', statusText:'已接单', originalPrice:2, paidAmount:2, riderName:'小林', createdAtMs:now-92*60000, deadlineAtMs:now+4*3600000 },
+      { id:'KD20260713000014', contactName:'许同学', phone:'19900000005', building:'1栋', room:'123', pieces:1, isLarge:false, urgency:'today', urgencyText:'今天', status:'completed', statusText:'已完成', originalPrice:1.5, paidAmount:0, riderName:'李同学', incomeFrozenAtMs:now-8*3600000, createdAtMs:now-20*3600000, deadlineAtMs:now-18*3600000 },
+      { id:'KD20260713000013', contactName:'赵同学', phone:'19900000006', building:'4栋', room:'502', pieces:4, isLarge:true, urgency:'today', urgencyText:'今天', status:'disputed', statusText:'售后中', originalPrice:5, paidAmount:5, riderName:'黄同学', withholdRiderIncome:true, createdAtMs:now-23*3600000, deadlineAtMs:now-21*3600000 },
+      { id:'KD20260713000012', contactName:'郭同学', phone:'19900000007', building:'2栋', room:'308', pieces:1, isLarge:false, urgency:'urgent', urgencyText:'很急', status:'cancelled', statusText:'已取消', originalPrice:3, paidAmount:3, riderName:'', createdAtMs:now-25*3600000, deadlineAtMs:now-24*3600000 },
+      { id:'KD20260712000011', contactName:'何同学', phone:'19900000008', building:'5栋', room:'417', pieces:2, isLarge:false, urgency:'tomorrow', urgencyText:'明天', status:'completed', statusText:'已完成', originalPrice:1.5, paidAmount:1.5, riderName:'张同学', incomeFrozenAtMs:now-32*3600000, settledAtMs:now-8*3600000, createdAtMs:now-46*3600000, deadlineAtMs:now-22*3600000 }
     ],
     applications: [
-      { id:'RA20260714001', name:'吴同学', studentId:'2026123008', phone:'13900007118', status:'pending', statusText:'等待审核', rulesVersion:'2026.07-v1', submittedAtMs:now-35*60000 },
-      { id:'RA20260713002', name:'孙同学', studentId:'2026112016', phone:'13800008421', status:'pending', statusText:'等待审核', rulesVersion:'2026.07-v1', submittedAtMs:now-18*3600000 }
+      { id:'RA20260714001', name:'吴同学', studentId:'DEMO-STUDENT-01', phone:'19900000009', status:'pending', statusText:'等待审核', rulesVersion:'2026.07-v1', submittedAtMs:now-35*60000 },
+      { id:'RA20260713002', name:'孙同学', studentId:'DEMO-STUDENT-02', phone:'19900000010', status:'pending', statusText:'等待审核', rulesVersion:'2026.07-v1', submittedAtMs:now-18*3600000 }
     ],
     riders: [
-      { id:'R1001', name:'张同学', phone:'13900002316', studentId:'2025113021', status:'approved', activeOrders:1, validOvertimes:0, historyOvertimes:1, availableBalance:26.5, frozenBalance:12.5, experiencePoints:360, riderLevel:3, riderLevelName:'进阶骑手', maxActiveOrders:5 },
-      { id:'R1002', name:'小林', phone:'13800009718', studentId:'2025124017', status:'approved', activeOrders:1, validOvertimes:2, historyOvertimes:3, availableBalance:18.5, frozenBalance:8, experiencePoints:120, riderLevel:2, riderLevelName:'熟练骑手', maxActiveOrders:4 },
-      { id:'R1003', name:'黄同学', phone:'13700005231', studentId:'2024103028', status:'suspended', activeOrders:0, validOvertimes:3, historyOvertimes:4, availableBalance:7, frozenBalance:3, experiencePoints:40, riderLevel:1, riderLevelName:'新手骑手', maxActiveOrders:3 }
+      { id:'R1001', name:'张同学', phone:'19900000011', studentId:'DEMO-STUDENT-03', status:'approved', activeOrders:1, validOvertimes:0, historyOvertimes:1, availableBalance:26.5, frozenBalance:12.5, experiencePoints:360, riderLevel:3, riderLevelName:'进阶骑手', maxActiveOrders:5 },
+      { id:'R1002', name:'小林', phone:'19900000001', studentId:'DEMO-STUDENT-04', status:'approved', activeOrders:1, validOvertimes:2, historyOvertimes:3, availableBalance:18.5, frozenBalance:8, experiencePoints:120, riderLevel:2, riderLevelName:'熟练骑手', maxActiveOrders:4 },
+      { id:'R1003', name:'黄同学', phone:'19900000012', studentId:'DEMO-STUDENT-05', status:'suspended', activeOrders:0, validOvertimes:3, historyOvertimes:4, availableBalance:7, frozenBalance:3, experiencePoints:40, riderLevel:1, riderLevelName:'新手骑手', maxActiveOrders:3 }
     ],
     afterSales: [
-      { id:'AS20260714001', orderId:'KD20260713000013', userName:'赵同学', riderName:'黄同学', userPhone:'13800001111', riderPhone:'13700005231', type:'未收到快递', description:'用户反馈未收到快递，等待客服核实。', reporterRiderName:'', itemValue:86, claimAmount:86, status:'open', createdAtMs:now-2*3600000 },
-      { id:'AS20260713002', orderId:'KD20260713000014', userName:'许同学', riderName:'李同学', userPhone:'13900002222', riderPhone:'13800009718', type:'包装破损', description:'骑手上报异常：包装破损', reporterRiderName:'李同学', itemValue:35, claimAmount:20, status:'processing', createdAtMs:now-16*3600000 }
+      { id:'AS20260714001', orderId:'KD20260713000013', userName:'赵同学', riderName:'黄同学', userPhone:'19900000013', riderPhone:'19900000012', type:'未收到快递', description:'用户反馈未收到快递，等待客服核实。', reporterRiderName:'', itemValue:86, claimAmount:86, status:'open', createdAtMs:now-2*3600000 },
+      { id:'AS20260713002', orderId:'KD20260713000014', userName:'许同学', riderName:'李同学', userPhone:'19900000014', riderPhone:'19900000001', type:'包装破损', description:'骑手上报异常：包装破损', reporterRiderName:'李同学', itemValue:35, claimAmount:20, status:'processing', createdAtMs:now-16*3600000 }
     ],
     withdrawals: [
-      { id:'WD20260714001', riderName:'张同学', phone:'13900002316', amount:26.5, status:'pending', requestedAtMs:now-28*60000 },
-      { id:'WD20260713002', riderName:'李同学', phone:'13600003917', amount:14, status:'paid', requestedAtMs:now-22*3600000 }
+      { id:'WD20260714001', riderName:'张同学', phone:'19900000011', amount:26.5, status:'pending', requestedAtMs:now-28*60000 },
+      { id:'WD20260713002', riderName:'李同学', phone:'19900000015', amount:14, status:'paid', requestedAtMs:now-22*3600000 }
     ],
     coupons: {
       stats:{ total:138, available:72, used:51, expired:15 },
@@ -56,7 +56,7 @@ function seedState() {
       { id:'LE1002', entryDate:mockDayOffset(0), direction:'expense', category:'flyer', categoryText:'传单印刷', amount:120, note:'开学季传单 500 份', createdByName:'客服小周', updatedByName:'', createdAtMs:now-5*3600000, updatedAtMs:now-5*3600000 },
       { id:'LE1003', entryDate:mockDayOffset(45), direction:'income', category:'other_income', categoryText:'其他收入', amount:300, note:'校外商家合作分成', createdByName:'系统管理员', updatedByName:'', createdAtMs:now-45*86400000, updatedAtMs:now-45*86400000 }
     ],
-    settings:{ campusPrice:1, offCampusPrice:2, campusUrgentPrice:8, offCampusUrgentPrice:9, extraPiecePrice:1.5, largePrice:7, itemSmallCampusPrice:1, itemSmallOffCampusPrice:2, itemMediumCampusPrice:3, itemMediumOffCampusPrice:4, itemLargeCampusPrice:5, itemLargeOffCampusPrice:6, itemPricingVersion:2, itemUrgentFee:4, itemSoonFee:2, itemDoorFee:1, itemBuilding9Fee:0.5, itemUpperFloorDoorFee:1.5, bundleTier0Threshold:5, bundleTier0Discount:0.5, bundleTier1Threshold:10, bundleTier1Discount:1, bundleTier2Threshold:20, bundleTier2Discount:3, autoConfirmHours:12, observationHours:24, claimLimit:200, commissionRate:0, serviceStatus:'open', serviceNotice:'', reviewMode:false },
+    settings:{ campusPrice:1, offCampusPrice:2, campusUrgentPrice:8, offCampusUrgentPrice:9, extraPiecePrice:1.5, largePrice:7, itemSmallCampusPrice:1, itemSmallOffCampusPrice:2, itemMediumCampusPrice:3, itemMediumOffCampusPrice:4, itemLargeCampusPrice:5, itemLargeOffCampusPrice:6, itemPricingVersion:2, itemUrgentFee:4, itemSoonFee:2, itemDoorFee:1, itemBuilding9Fee:0.5, itemUpperFloorDoorFee:1.5, bundleTier0Threshold:5, bundleTier0Discount:0.5, bundleTier1Threshold:10, bundleTier1Discount:1, bundleTier2Threshold:20, bundleTier2Discount:3, autoConfirmHours:12, observationHours:24, claimLimit:200, commissionRate:0, serviceStatus:'open', serviceNotice:'', newAppGuestBrowse:false },
     auditLogs:[]
   }
 }
@@ -400,17 +400,18 @@ export async function handleMockRequest(options) {
     audit(state,data.approved?'通过提现申请':'驳回提现申请',`${item.riderName} ¥${Number(item.amount).toFixed(2)}`);writeState(state);return item
   }
   if (path === '/admin/settings' && method === 'GET') return state.settings
-  if (path === '/admin/settings/review-mode' && method === 'POST') {
-    state.settings.reviewMode = data.enabled === true
-    audit(state, state.settings.reviewMode ? '进入审核模式' : '退出审核模式', '整站开关')
-    writeState(state)
-    return { reviewMode:state.settings.reviewMode }
-  }
   if (path === '/admin/settings/operational' && method === 'PUT') {
     const allowed=['observationHours','claimLimit']
     allowed.forEach(key=>{if(Object.prototype.hasOwnProperty.call(data,key))state.settings[key]=data[key]})
     audit(state,'更新运营参数',`自动完成 ${state.settings.autoConfirmHours}h · 观察 ${state.settings.observationHours}h · 理赔上限 ¥${state.settings.claimLimit}`)
     writeState(state);return state.settings
+  }
+  if (path === '/admin/settings/guest-browse' && method === 'PUT') {
+    if (typeof data.enabled !== 'boolean') throw new Error('访客浏览开关必须为布尔值')
+    state.settings.newAppGuestBrowse = data.enabled
+    audit(state, data.enabled ? '开启访客浏览' : '关闭访客浏览', '新版小程序')
+    writeState(state)
+    return { newAppGuestBrowse: data.enabled }
   }
   if (path === '/admin/settings/service-status' && method === 'PUT') {
     const allowed=['serviceStatus','serviceNotice']

@@ -182,4 +182,36 @@ async function sendWithdrawalRequestEmail(message) {
   }
 }
 
-module.exports = { classifySmtpFailure, sendUrgentOrderEmail, sendRiderNotificationEmail, sendRiderWithdrawalEmail, sendWithdrawalRequestEmail, verifyUrgentEmailTransport }
+// 每晚未送达提醒：点对点发给骑手本人，不抄送其他骑手或运营。
+async function sendRiderDailyReminderEmail(to, message) {
+  const config = urgentEmailConfig()
+  if (!config.enabled) throw new Error('URGENT_EMAIL_DISABLED')
+  const safeTo = String(to || '').trim()
+  if (safeTo.length > 254 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(safeTo)) {
+    return { ok: false, code: 'INVALID_RECIPIENT', messageId: '', response: '' }
+  }
+  let info
+  try {
+    info = await emailTransporter().sendMail({
+      from: config.from,
+      to: safeTo,
+      subject: String(message && message.subject || '').slice(0, 160),
+      text: String(message && message.text || '').slice(0, 4000),
+      headers: { 'X-Campus-Notification': 'rider-daily-undelivered-email' }
+    })
+  } catch (error) {
+    const rejected = classifySmtpFailure(error)
+    if (rejected) return rejected
+    throw error
+  }
+  const accepted = Array.isArray(info && info.accepted) ? info.accepted : []
+  const responseCode = String(info && info.response || '').match(/^\d{3}/)
+  return {
+    ok: accepted.length > 0,
+    code: accepted.length > 0 ? 'ACCEPTED' : 'RECIPIENT_REJECTED',
+    messageId: String(info && info.messageId || '').slice(0, 128),
+    response: responseCode ? responseCode[0] : ''
+  }
+}
+
+module.exports = { classifySmtpFailure, sendUrgentOrderEmail, sendRiderNotificationEmail, sendRiderWithdrawalEmail, sendWithdrawalRequestEmail, sendRiderDailyReminderEmail, verifyUrgentEmailTransport }

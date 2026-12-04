@@ -1,8 +1,7 @@
 <page-meta page-style="{{pageMetaStyle}}" background-color="{{pageBackgroundColor}}" root-background-color="{{pageBackgroundColor}}" />
 <network-banner />
-<view wx:if="{{reviewChecking}}" class="page loading-page">正在加载…</view>
 
-<view wx:else class="page create-page">
+<view class="page create-page">
   <!-- 顶部滚动进度：一条细线连接三个点，经过的点点亮（纯视觉，不影响任何逻辑） -->
   <view class="pub-progress">
     <view class="ptrack">
@@ -16,7 +15,7 @@
   <view class="intro-block">
     <view class="intro-kicker">逐件填写</view>
     <view class="intro-title">一件快递，一张卡片</view>
-    <view class="intro-subtitle">{{reviewMode ? (hasOffCampus ? '校内、校外可以混合添加，最后一起确认。' : '取件驿站自由选择，最后一起确认。') : (hasOffCampus ? '校内、校外可以混合添加，最后一次结算。' : '取件驿站自由选择，最后一起结算。')}}</view>
+    <view class="intro-subtitle">{{(hasOffCampus ? '校内、校外可以混合添加，最后一次结算。' : '取件驿站自由选择，最后一起结算。')}}</view>
   </view>
 
   <view class="section-head">
@@ -31,7 +30,7 @@
         <view class="item-title">快递 {{index + 1}}</view>
         <view class="item-state">{{item.complete ? (hasOffCampus ? item.scopeLabel + ' · ' + item.sizeLabel : item.sizeLabel) : '请补充取件信息'}}</view>
       </view>
-      <view wx:if="{{item.size && !reviewMode}}" class="item-price">¥{{item.priceText}}</view>
+      <view wx:if="{{item.size}}" class="item-price">¥{{item.priceText}}</view>
       <view wx:if="{{!item.expanded}}" class="edit-pill" data-id="{{item.id}}" hover-class="tap-soft" bindtap="editCard">修改</view>
     </view>
 
@@ -39,13 +38,13 @@
       <!-- 上传单元：标题 + 隐私提示 + 上传行装进同一个虚线框（一个整体） -->
       <view class="upload-unit">
         <view class="field-title"><view class="field-title-label"> <text>取件截图</text><text class="field-required">必填</text></view><view class="field-guide-action" hover-class="tap-soft" bindtap="previewSampleImage">查看截图示例 <text>›</text></view></view>
-        <view class="privacy-hint">{{reviewMode ? '取件码照片仅用于本次取件核验，不对外展示' : '取件码照片仅用于本次配送核验，不对外展示'}}</view>
+        <view class="privacy-hint">取件码照片仅用于本次配送核验，不对外展示</view>
         <view wx:if="{{!item.image}}" class="single-upload" data-id="{{item.id}}" hover-class="tap-soft" bindtap="chooseImage">
           <view class="upload-plus">＋</view>
           <view class="upload-copy"><view>上传这一件的截图</view><text>取件地点和取件码要清晰</text></view>
         </view>
         <view wx:else class="image-line">
-          <view class="image-thumb"><image class="item-image" src="{{item.image}}" mode="aspectFill" data-id="{{item.id}}" bindtap="previewImage" /><view wx:if="{{!reviewMode}}" class="image-ok">✓</view></view>
+          <view class="image-thumb"><image class="item-image" src="{{item.image}}" mode="aspectFill" data-id="{{item.id}}" bindtap="previewImage" /><view class="image-ok">✓</view></view>
           <view class="image-copy"><view>截图已添加</view><text>点击图片可查看大图</text></view>
           <view class="text-action danger-text" data-id="{{item.id}}" bindtap="clearImage">移除</view>
         </view>
@@ -62,8 +61,7 @@
         <view class="segment size-segment {{item.size==='large'?'selected':''}}" data-id="{{item.id}}" data-value="large" hover-class="tap-soft" bindtap="selectSize"><view>大件</view><text>箱装/较重</text></view>
       </view>
       <!-- 超大件提示：右侧「联系客服 ›」跳到客服页（与「我的」页一致，展示各校区管理员微信/二维码） -->
-      <view wx:if="{{reviewMode}}" class="size-hint">超过20kg或体积超过0.3m³的超大件，请先联系客服</view>
-      <view wx:else class="size-hint"><text>超过20kg或体积超过0.3m³的超大件？</text><button class="size-hint-action" hover-class="tap-soft" bindtap="goService">联系客服 ›</button></view>
+      <view class="size-hint"><text>超过20kg或体积超过0.3m³的超大件？</text><button class="size-hint-action" hover-class="tap-soft" bindtap="goService">联系客服 ›</button></view>
 
       <view class="card-actions">
         <view class="delete-action" data-id="{{item.id}}" bindtap="removeCard">删除这件</view>
@@ -77,7 +75,7 @@
   </view>
 
   <view class="section-head order-section-head">
-    <view><text class="section-index">2</text><text class="section-name">{{reviewMode ? '取件安排' : '整单配送'}}</text></view>
+    <view><text class="section-index">2</text><text class="section-name">整单配送</text></view>
   </view>
   <view class="order-card">
     <view wx:if="{{stations.length}}" class="field-title no-top"><text>在哪个驿站取件？</text></view>
@@ -85,41 +83,37 @@
       <view wx:for="{{stations}}" wx:key="value" class="segment station-segment {{pickupStation===item.value?'selected':''}}" data-value="{{item.value}}" hover-class="tap-soft" bindtap="selectStation"><view>{{item.label}}</view></view>
     </view>
     <view wx:if="{{stations.length}}" class="sub-divider"></view>
-    <view class="field-title no-top"><text>{{reviewMode ? '计划什么时候取件？' : '希望什么时候送达？'}}</text></view>
-    <view wx:if="{{reviewMode}}" class="segment-grid two-column">
-      <view class="segment {{urgency==='today'?'selected':''}}" data-value="today" hover-class="tap-soft" bindtap="selectUrgency"><view>今天</view><text wx:if="{{!reviewMode}}">不加价</text></view>
-      <view class="segment {{urgency==='urgent'?'urgent-selected':''}}" data-value="urgent" hover-class="tap-soft" bindtap="selectUrgency"><view>很急</view><text wx:if="{{!reviewMode}}">整单 +¥{{urgentOptionFeeText}}</text></view>
-    </view>
-    <view wx:else class="segment-grid three-column urgency-grid">
+    <view class="field-title no-top"><text>希望什么时候送达？</text></view>
+    <view class="segment-grid three-column urgency-grid">
       <view class="segment urgency-option {{urgency==='today'?'selected':''}}" data-value="today" hover-class="tap-soft" bindtap="selectUrgency"><view>今天</view><text>今天23:00前</text><text class="urgency-price">不加价</text></view>
       <view class="segment urgency-option {{urgency==='soon'?'selected':''}}" data-value="soon" hover-class="tap-soft" bindtap="selectUrgency"><view>稍急</view><text>下单后4小时内</text><text class="urgency-price">整单 +¥{{soonOptionFeeText}}</text></view>
       <view class="segment urgency-option {{urgency==='urgent'?'urgent-selected':''}}" data-value="urgent" hover-class="tap-soft" bindtap="selectUrgency"><view>很急</view><text>下单后1小时内</text><text class="urgency-price">整单 +¥{{urgentOptionFeeText}}</text></view>
     </view>
-    <view class="urgency-hint">{{reviewMode ? '节假日或驿站繁忙时，可能次日可取' : '稍急、很急的配送时限从下单时开始计算'}}</view>
+    <view class="urgency-hint">稍急、很急的配送时限从下单时开始计算</view>
     <view class="sub-divider"></view>
     <view class="address-line">
       <view class="address-icon">⌖</view>
-      <view class="address-copy"><view>{{user.building ? (reviewMode ? (user.building + (user.room || '')) : ('送到 ' + user.building + (user.room || ''))) : (reviewMode ? '请先完善地址' : '请先完善收货地址')}}</view><text>{{user.name || '当前用户'}} · {{user.phone || '手机号未填写'}}</text></view>
+      <view class="address-copy"><view>{{user.building ? (('送到 ' + user.building + (user.room || ''))) : ('请先完善收货地址')}}</view><text>{{user.name || '当前用户'}} · {{user.phone || '手机号未填写'}}</text></view>
       <view class="text-action" bindtap="editAddress">修改</view>
     </view>
     <view class="segment-grid two-column delivery-grid">
-      <view class="segment compact-segment {{deliveryMode==='downstairs'?'selected':''}}" data-value="downstairs" hover-class="tap-soft" bindtap="selectDeliveryMode"><view>{{reviewMode ? '宿舍楼下' : '送到宿舍楼下'}}</view><text wx:if="{{!reviewMode}}">不加价</text></view>
-      <view class="segment compact-segment {{deliveryMode==='door'?'selected':''}}" data-value="door" hover-class="tap-soft" bindtap="selectDeliveryMode"><view>{{reviewMode ? '宿舍门口' : '送到宿舍门口'}}</view><text wx:if="{{!reviewMode}}"><block wx:if="{{isBuilding9}}">+￥{{doorOptionFeeText}}</block><block wx:else>{{doorOptionHint}} +¥{{doorOptionFeeText}}</block></text></view>
+      <view class="segment compact-segment {{deliveryMode==='downstairs'?'selected':''}}" data-value="downstairs" hover-class="tap-soft" bindtap="selectDeliveryMode"><view>送到宿舍楼下</view><text>不加价</text></view>
+      <view class="segment compact-segment {{deliveryMode==='door'?'selected':''}}" data-value="door" hover-class="tap-soft" bindtap="selectDeliveryMode"><view>送到宿舍门口</view><text><block wx:if="{{isBuilding9}}">+￥{{doorOptionFeeText}}</block><block wx:else>{{doorOptionHint}} +¥{{doorOptionFeeText}}</block></text></view>
     </view>
     <view class="sub-divider"></view>
-    <view class="field-title no-top"><text>{{reviewMode ? '补充说明（选填）' : '订单备注（选填）'}}</text><text class="note-limit">最多100字</text></view>
+    <view class="field-title no-top"><text>订单备注（选填）</text><text class="note-limit">最多100字</text></view>
     <textarea class="order-note" maxlength="100" placeholder="例如：到门口后请敲门" placeholder-class="order-note-placeholder" show-confirm-bar="{{false}}" bindinput="inputNote" />
   </view>
 
-  <view wx:if="{{!reviewMode}}" class="section-head order-section-head">
+  <view class="section-head order-section-head">
     <view><text class="section-index">3</text><text class="section-name">费用明细</text></view>
   </view>
-  <view wx:if="{{!reviewMode}}" class="summary-card">
+  <view class="summary-card">
     <view class="summary-row"><text>{{selectedCount}} 件快递小计</text><text>¥{{subtotalText}}</text></view>
     <view class="summary-row discount-row"><text>多件满减</text><text>-¥{{discountText}}</text></view>
     <view wx:if="{{urgency==='urgent' || urgency==='soon'}}" class="summary-row"><text>{{urgency==='soon'?'稍急服务':'很急服务'}}</text><text>+¥{{urgencyFeeText}}</text></view>
     <view wx:if="{{deliveryMode==='door'}}" class="summary-row"><text>送到宿舍门口</text><text>+¥{{deliveryFeeText}}</text></view>
-    <view wx:if="{{isBuilding9 || (!reviewMode && hasBuildingFee)}}" class="summary-row"><text>{{reviewMode ? '9栋距离附加费' : buildingFeeLabel}}</text><text>+¥{{buildingFeeText}}</text></view>
+    <view wx:if="{{isBuilding9 || (hasBuildingFee)}}" class="summary-row"><text>{{buildingFeeLabel}}</text><text>+¥{{buildingFeeText}}</text></view>
     <view class="discount-hint">{{nextDiscountText}}</view>
     <view class="coupon-picker" hover-class="tap-soft" bindtap="openCouponSheet">
       <view><view>优惠券</view><text>{{selectedCouponName || '满减后可继续叠加使用'}}</text></view>
@@ -130,13 +124,13 @@
   </view>
 </view>
 
-<view wx:if="{{!reviewChecking}}" class="submit-bar">
-  <view wx:if="{{!reviewMode}}" class="submit-copy"><text>应付</text><view class="{{flipTick % 2 ? 'flip-a' : 'flip-b'}}">¥{{totalText}}</view></view>
-  <view class="submit-button {{incompleteCount||submitting?'submit-incomplete':''}}" hover-class="button-pressed" bindtap="submit">{{submitting ? '正在提交…' : (incompleteCount ? '还有' + incompleteCount + '件未完成' : (reviewMode ? '提交登记' : '提交订单'))}}</view>
+<view class="submit-bar">
+  <view class="submit-copy"><text>应付</text><view class="{{flipTick % 2 ? 'flip-a' : 'flip-b'}}">¥{{totalText}}</view></view>
+  <view class="submit-button {{incompleteCount||submitting?'submit-incomplete':''}}" hover-class="button-pressed" bindtap="submit">{{submitting ? '正在提交…' : (incompleteCount ? '还有' + incompleteCount + '件未完成' : ('提交订单'))}}</view>
 </view>
 
-<view wx:if="{{!reviewChecking && !reviewMode}}" class="coupon-mask {{showCouponSheet?'show':''}}" catchtap="closeCouponSheet" catchtouchmove="noop"></view>
-<view wx:if="{{!reviewChecking && !reviewMode}}" class="coupon-sheet {{showCouponSheet?'show':''}}" catchtap="noop">
+<view class="coupon-mask {{showCouponSheet?'show':''}}" catchtap="closeCouponSheet" catchtouchmove="noop"></view>
+<view class="coupon-sheet {{showCouponSheet?'show':''}}" catchtap="noop">
   <view class="coupon-sheet-head"><view><view>选择优惠券</view><text>系统已优先选择本单优惠最多的券</text></view><view class="coupon-close" bindtap="closeCouponSheet">×</view></view>
   <scroll-view class="coupon-sheet-list" scroll-y="true">
     <view wx:if="{{couponOptions.length}}">
@@ -151,13 +145,13 @@
   </scroll-view>
 </view>
 
-<view wx:if="{{!reviewChecking && !reviewMode}}" class="pay-qr-mask {{showPayQr?'show':''}}" catchtap="closePayQr" catchtouchmove="noop"></view>
-<view wx:if="{{!reviewChecking && !reviewMode}}" class="pay-qr-modal {{showPayQr?'show':''}}">
+<view class="pay-qr-mask {{showPayQr?'show':''}}" catchtap="closePayQr" catchtouchmove="noop"></view>
+<view class="pay-qr-modal {{showPayQr?'show':''}}">
   <view class="qr-card">
     <view class="qr-title">微信扫码支付</view>
     <view class="qr-price">¥{{orderPayableText}}</view>
     <image class="qr-image" src="{{payQrImage}}" mode="aspectFit" show-menu-by-longpress="{{true}}" bindtap="previewPayQr" />
-    <view class="qr-tip">由于个体工商证还没下来，暂时只能扫码支付</view>
+    <view class="qr-tip">请使用微信扫一扫付款</view>
     <view class="qr-tip">长按二维码保存图片 → 退出小程序扫码 → 支付后返回</view>
     <view class="qr-tip">支付成功后本页会自动确认</view>
     <button class="qr-done-btn" bindtap="closePayQr">我已支付完成</button>

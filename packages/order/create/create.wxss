@@ -4,7 +4,6 @@
    ③ 费用卡走「票根」语言：虚线 + 两侧打孔，应付金额深橙放大 + 翻牌
    ④ 底部结算条改为墨色上边线，主按钮橙底墨线硬阴影 */
 
-.loading-page { display:flex; align-items:center; justify-content:center; min-height:70vh; color:var(--color-muted); font-size:25rpx; }
 .create-page { padding-bottom:calc(178rpx + env(safe-area-inset-bottom)); }
 
 .intro-block { padding:10rpx 6rpx 34rpx; }

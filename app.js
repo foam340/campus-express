@@ -7,8 +7,9 @@ const miniAuth = require('./utils/mini-auth')
 const orderApi = require('./utils/order-api')
 const { reportError } = require('./utils/errors')
 const { ROUTES, DORM_BUILDINGS } = require('./config/constants')
-const { REVIEW_REGISTRATION_PROFILE } = require('./config/business')
 const theme = require('./utils/theme')
+const { wechatDirectPay } = require('./config/index')
+const GUEST_PAGES = new Set([ROUTES.home, ROUTES.orders, ROUTES.profile, ROUTES.welcome, ROUTES.samplePickup, ROUTES.sizeGuide, ROUTES.service])
 
 App({
   onLaunch() {
@@ -23,19 +24,13 @@ App({
       storage.clearExpired()
       network.initNetworkMonitoring()
       const localUser = store.isRegistrationComplete() ? user : null
-      const settingsReady = this.refreshSettings(true).then(settings => ({ settings, remote: true })).catch(() => ({
-        settings: store.getSettings(),
-        remote: false
-      }))
-      this.authReady = miniAuth.bootstrap(localUser, {
-        reviewProfile: REVIEW_REGISTRATION_PROFILE,
-        ready: settingsReady.then(({ settings: remoteSettings, remote }) => ({
-          reviewMode: remote && remoteSettings.reviewMode === true
-        }))
-      }).then(result => {
+      if (!wechatDirectPay) this.refreshSettings(true).catch(() => {})
+      this.authReady = miniAuth.bootstrap(wechatDirectPay ? null : localUser).then(result => {
         if (result && result.registered && result.user) {
           const synchronizedUser = store.completeRegistration(result.user)
           state.setState({ user: synchronizedUser })
+        } else if (wechatDirectPay && result && result.registered === false) {
+          store.clearAccountData()
         }
         return result
       }).catch(error => {
@@ -48,7 +43,8 @@ App({
   },
   onShow() {
     network.initNetworkMonitoring()
-    this.refreshSettings(false).catch(() => {})
+    if (wechatDirectPay) this.refreshGuestEntry()
+    else this.refreshSettings(false).catch(() => {})
     if (this.routeGuardTimer) clearTimeout(this.routeGuardTimer)
     const guard = () => {
       try {
@@ -56,29 +52,51 @@ App({
         const current = pages.length ? pages[pages.length - 1].route : ''
         const welcomeRoute = ROUTES.welcome.replace(/^\//, '')
         const ordersRoute = ROUTES.orders.replace(/^\//, '')
-        if (!store.isRegistrationComplete() && current && current !== welcomeRoute && current !== ordersRoute) wx.reLaunch({ url: ROUTES.welcome })
+        if (!current || current === welcomeRoute || store.isRegistrationComplete()) return
+        if (wechatDirectPay && current === ROUTES.home.slice(1)) return
+        if (wechatDirectPay && this.guestBrowseEnabled) {
+          if (!GUEST_PAGES.has('/' + current)) wx.switchTab({ url: ROUTES.home })
+        } else if (current !== ordersRoute) wx.reLaunch({ url: ROUTES.welcome })
       } catch (error) {
         reportError(error, 'app:routeGuard', { silent: true })
       }
     }
-    Promise.resolve(this.authReady).catch(() => null).finally(() => {
+    Promise.resolve(wechatDirectPay ? this.entryReady : this.authReady).catch(() => null).finally(() => {
       if (this.routeGuardTimer) clearTimeout(this.routeGuardTimer)
       this.routeGuardTimer = setTimeout(guard, 0)
     })
+  },
+  refreshGuestEntry() {
+    if (this.guestEntryTask) return this.guestEntryTask
+    // Public settings: visitors have no campus assignment. Never infer someone's campus from this flag.
+    const task = Promise.resolve(this.authReady).then(async auth => {
+      if (store.isRegistrationComplete()) {
+        this.guestBrowseEnabled = false
+        this.guestEntryUnavailable = false
+        await this.refreshSettings(false).catch(() => {})
+        return
+      }
+      if (auth?.registered !== false) {
+        this.guestBrowseEnabled = false
+        this.guestEntryUnavailable = false
+        return
+      }
+      const settings = await orderApi.getMiniSettings('nanhai').catch(() => null)
+      this.guestEntryUnavailable = !settings
+      this.guestBrowseEnabled = !!(settings && settings.newAppGuestBrowse === true)
+      if (settings) store.setSettings(settings, 'nanhai')
+    }).finally(() => { this.guestEntryTask = null })
+    this.guestEntryTask = this.entryReady = task
+    return task
   },
   refreshSettings(force) {
     const now = Date.now()
     if (!force && now - Number(this.settingsRefreshedAt || 0) < 60 * 1000) return Promise.resolve(store.getSettings())
     if (this.settingsRefreshTask) return this.settingsRefreshTask
-    store.beginReviewModeRefresh()
     const campus = (store.getUser() || {}).campus || 'nanhai'
     this.settingsRefreshTask = orderApi.getMiniSettings(campus).then(settings => {
-      store.finishReviewModeRefresh(settings.reviewMode)
       this.settingsRefreshedAt = Date.now()
       return store.setSettings(settings, campus)
-    }).catch(error => {
-      store.finishReviewModeRefresh()
-      throw error
     }).finally(() => { this.settingsRefreshTask = null })
     return this.settingsRefreshTask
   },
@@ -97,7 +115,7 @@ App({
     storage.clearExpired()
   },
   onPageNotFound() {
-    if (store.isRegistrationComplete()) wx.switchTab({ url: ROUTES.home })
+    if (store.isRegistrationComplete() || (wechatDirectPay && this.guestBrowseEnabled)) wx.switchTab({ url: ROUTES.home })
     else wx.reLaunch({ url: ROUTES.welcome })
   }
 })

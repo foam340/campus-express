@@ -17,7 +17,7 @@ const baseSettings = {
   bundle_tier1_threshold: 10, bundle_tier1_discount: 1,
   bundle_tier2_threshold: 20, bundle_tier2_discount: 3,
   commission_rate: 10, close_time: '23:00:00', observation_hours: 24,
-  service_status: 'open', review_mode: 0
+  service_status: 'open'
 }
 
 function settingsFor(campus) {
@@ -70,7 +70,6 @@ function discountFor(total) { return total >= 20 ? 3 : total >= 10 ? 1 : total >
 
 function testParity() {
   const { page, normalizePricing } = loadPage()
-  page.data.reviewMode = false
   let cases = 0
   for (const campus of ['nanhai', 'shipai', 'gqg']) {
     const settings = settingsFor(campus)
@@ -107,17 +106,16 @@ function testParity() {
 
 function testGqgAlignedPricing() {
   const { page, normalizePricing } = loadPage()
-  page.data.reviewMode = false
   const settings = settingsFor('gqg')
   let cases = 0
-  for (const building of ['1栋', '9栋', '东一栋', '东1栋', '东2栋']) {
+  for (const building of ['1栋', '9栋', '东一栋', '东1栋']) {
     for (const room of ['121', '321', '421']) for (const toDoor of [false, true]) {
       for (const size of ['small', 'medium', 'large']) for (const scope of ['campus', 'off_campus']) {
         for (const count of [1, 4]) for (const urgency of ['today', 'soon', 'urgent']) {
           const items = Array.from({ length: count }, () => ({ scope, size, image: 'local' }))
           const user = { campus: 'gqg', building, room }
           const doorFee = toDoor ? (Number(room[0]) >= 4 ? 1 : 0.5) : 0
-          const buildingFee = ['东一栋', '东1栋', '东2栋'].includes(building) ? 0.5 : 0
+          const buildingFee = ['东一栋', '东1栋'].includes(building) ? 0.5 : 0
           const before = count * settings[`item_${size}_${scope}_price`] + doorFee + buildingFee + (urgency === 'urgent' ? 4 : urgency === 'soon' ? 2 : 0)
           const expected = before - discountFor(before)
           page.refresh(items, { pricing: normalizePricing(clientPricing(settings)), user, urgency,
@@ -176,8 +174,15 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
   const settings = settingsFor(campus)
   const rows = []
   const uploads = [{ id: 'a'.repeat(16) }]
-  const user = { id: 123, campus, nickname: 'fixture', phone: '13800000000', building: campus === 'shipai' ? '东2栋' : '9', room: '421' }
+  const user = { id: 123, campus, nickname: 'fixture', phone: '19900000016', building: campus === 'shipai' ? '东2栋' : '9', room: '421' }
+  const rider = { id: 456, campus, gender: 'female', experience_points: 0 }
   const db = { async execute(sql, values) {
+    if (sql.includes('FROM riders') && sql.includes('WHERE user_id = ?')) return [[rider]]
+    if (sql.startsWith('SELECT COUNT(*) AS total FROM orders WHERE rider_id')) return [[{ total: 0 }]]
+    if (sql.startsWith("UPDATE orders SET rider_id = ?, status = 'accepted'")) {
+      Object.assign(rows.find(row => row.id === values[1]), { rider_id: values[0], status: 'accepted' })
+      return [{ affectedRows: 1 }]
+    }
     if (sql.includes('WHERE o.id = ?')) return [rows.map(row => ({ ...row, close_time: settings.close_time }))]
     if (sql.includes('FROM platform_settings')) {
       if (sql.includes('commission_rate')) assert.equal(values[0], campus, 'Read authenticated campus pricing')
@@ -209,7 +214,7 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
       if (name === '../db') return { pool: db, transaction: callback => callback(db) }
       if (name === '../idempotency') return { sendIdempotent: (request, response, data) => response.json(data) }
       if (name === '../campus-change') return { lockCampusUser: async () => user }
-      if (['../urgent-alert-queue', '../rider-notify'].includes(name)) return { queueUrgentOrderAlert: async () => {}, queueNewOrderRiderEmail: async () => {} }
+      if (['../urgent-alert-queue', '../rider-notify'].includes(name)) return { queueUrgentOrderAlert: async () => {}, queueNewOrderRiderEmail: async () => {}, skipUrgentOrderAlert: async () => {}, skipNewOrderRiderEmail: async () => {} }
       if (['../http', '../validation', '../business-rules', '../campus-config', '../item-pricing', '../order-privacy', '../rider-level'].includes(name)) return require(path.resolve(root, 'server/src/routes', name))
       return {}
     }
@@ -224,8 +229,9 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
     return new Promise((resolve, reject) => routes.get(route)(request, { json: resolve, status() { return this } }, reject))
   }
   return {
-    settings, rows, user, body,
+    settings, rows, user, body, rider,
     order: () => invoke('post:/orders', { body, miniUser: user }),
+    accept: orderId => invoke('post:/rider/orders/:id/accept', { params: { id: orderId }, miniUser: { ...user, id: 456 } }),
     readSettings: () => invoke('get:/settings', { query: { campus } })
   }
 }
@@ -233,7 +239,7 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
 async function testRoutes() {
   // Validate the real creation route passes authenticated campus into pricing,
   // persists East-dorm fees and calculates GQG's existing 20% commission after bundle discount.
-  for (const building of ['东一', '东2']) for (const room of ['321', '421']) {
+  for (const building of ['东一', '东1']) for (const room of ['321', '421']) {
     for (const noUpstairs of [false, true]) for (const couponAmount of [0, 2]) {
       const coupon = couponAmount ? { id: 'gqg-coupon', amount: couponAmount, min_spend: 0, campus: 'gqg' } : null
       const fixture = routeHarness('gqg', 3, 0, coupon)
@@ -254,6 +260,41 @@ async function testRoutes() {
       fixture.body.quotedTotal += 1
       await assert.rejects(fixture.order, error => error.code === 'PRICE_QUOTE_CHANGED')
       assert.equal(fixture.rows.length, 1, 'Mismatched quote must not create another order')
+    }
+  }
+  for (const building of ['东2', '东二', '东2栋', '东二栋']) {
+    const retired = routeHarness('gqg', 3, 0)
+    retired.user.building = building
+    // An old client still uses the saved address even when it does not send a building in this request.
+    delete retired.body.building
+    await assert.rejects(retired.order, error => error.code === 'PROFILE_ADDRESS_REQUIRED')
+    assert.equal(retired.rows.length, 0)
+    delete retired.body.items
+    Object.assign(retired.body, { scope: 'campus', pieces: 1, uploadIds: ['a'.repeat(16)] })
+    await assert.rejects(retired.order, error => error.code === 'PROFILE_ADDRESS_REQUIRED')
+    assert.equal(retired.rows.length, 0)
+  }
+  const clientConfig = require('../config/constants')
+  const { formatDormBuilding } = require('../server/src/business-rules')
+  assert.equal(formatDormBuilding('东2', 'gqg'), '东2栋', 'Historical orders retain their address')
+  for (const name of ['东1栋', '东一栋']) {
+    assert.equal(clientConfig.buildingGender(name, '401A', clientConfig.getCampusConfig('gqg').buildingGender), 'female')
+  }
+  for (const [building, gender, downstairs, allowed] of [
+    ['东一', 'male', false, false], ['东1', 'male', false, false],
+    ['东一', 'female', false, true], ['东一', 'male', true, true], ['1', 'male', false, true]
+  ]) {
+    const fixture = routeHarness('gqg', 3, 0)
+    fixture.rider.gender = gender
+    fixture.rows.push({ id: 'GQG-GRAB', building, room: '401A', campus: 'gqg', user_id: 999,
+      status: 'waiting', original_price: 5, paid_amount: 5, no_upstairs: downstairs ? 1 : 0 })
+    if (allowed) {
+      const { order } = await fixture.accept('GQG-GRAB')
+      assert.equal(order.status, 'accepted')
+      assert.equal(order.buildingGender, building === '1' ? 'male' : 'female')
+    } else {
+      await assert.rejects(fixture.accept('GQG-GRAB'), error => error.status === 409 && error.code === 'NANHAI_GENDER_MISMATCH')
+      assert.equal(fixture.rows[0].status, 'waiting')
     }
   }
   for (const campus of ['nanhai', 'shipai', 'gqg']) for (const version of [2, 3]) {
@@ -300,8 +341,10 @@ async function testDeliveryOptions() {
   const { buildFilterGroups, filterOrders } = require('../utils/order-filters')
   for (const campus of ['nanhai', 'shipai', 'gqg']) {
     assert.deepEqual(buildFilterGroups(campus).find(group => group.key === 'urgency').options.map(option => option.value), ['urgent', 'soon', 'today'])
-    assert.deepEqual(buildFilterGroups(campus, [], true).find(group => group.key === 'urgency').options.map(option => option.value), ['urgent', 'today'])
-    for (const now of ['2026-10-20T00:00:00Z', '2026-10-20T11:59:30Z']) {
+    const cutoffUtcHour = campus === 'shipai' ? 11 : 12
+    const atCutoff = '2026-10-20T' + cutoffUtcHour + ':00:00Z'
+    const beforeCutoff = new Date(Date.parse(atCutoff) - 1000).toISOString()
+    for (const now of ['2026-10-20T00:00:00Z', beforeCutoff]) {
       for (const [urgency, hours, fee] of [['today', 0, 0], ['soon', 4, 2], ['urgent', 1, 4]]) {
         const fixture = routeHarness(campus, 3, 0, null, now)
         fixture.body.urgency = urgency
@@ -314,15 +357,16 @@ async function testDeliveryOptions() {
         assert.equal(row.deadline_at, deadline, 'Deadline starts at order creation and is not reset by acceptance or payment')
         assert.equal(result.order.urgencyText, urgency === 'soon' ? '稍急' : urgency === 'urgent' ? '很急' : '今天')
         assert.equal(result.order.deliveryDeadline, hours ? `下单后 ${hours} 小时` : '今天 23:00')
-        if (urgency === 'urgent') assert.equal(result.order.deadline, '接单后 1 小时', 'Retain review and old-client deadline wording')
+        if (urgency === 'urgent') assert.equal(result.order.deadline, '接单后 1 小时', 'Retain old-client deadline wording')
         const settings = await fixture.readSettings()
         assert.equal(settings.data.itemPricing.soonFee, 2)
       }
     }
     for (const urgency of ['today', 'soon', 'urgent']) {
-      const closed = routeHarness(campus, 3, 0, null, '2026-10-20T12:00:00Z')
+      const closed = routeHarness(campus, 3, 0, null, atCutoff)
       closed.body.urgency = urgency
-      await assert.rejects(closed.order, error => error.code === 'ORDER_WINDOW_CLOSED')
+      closed.body.campus = campus === 'shipai' ? 'nanhai' : 'shipai'
+      await assert.rejects(closed.order, error => error.code === 'ORDER_WINDOW_CLOSED' && error.message.includes(campus === 'shipai' ? '19:00' : '20:00'))
       assert.equal(closed.rows.length, 0)
     }
   }
@@ -339,18 +383,11 @@ async function testDeliveryOptions() {
   assert.throws(() => calculateItemizedPrice([{ scope: 'campus', size: 'small' }], 'soon', true, baseSettings), /INVALID_URGENCY/)
   const client = loadPage()
   client.page.data.cards = [{ scope: 'campus', size: 'medium', image: 'local' }]
-  client.page.data.reviewMode = false
   client.page.selectUrgency({ currentTarget: { dataset: { value: 'soon' } } })
   assert.equal(client.page.data.urgency, 'soon')
   assert.equal(client.page.data.urgencyFeeText, '2.00')
   assert.equal(client.page.data.discountText, '0.50', 'Slightly urgent service fee participates in bundle threshold')
   assert.equal(client.page.data.totalText, '4.50')
-  client.page.data.reviewMode = true
-  client.page.applyReviewTitle = () => {}
-  client.page.onReviewModeChanged()
-  assert.equal(client.page.data.urgency, 'today')
-  client.page.selectUrgency({ currentTarget: { dataset: { value: 'soon' } } })
-  assert.equal(client.page.data.urgency, 'today', 'Review mode cannot select the new delivery tier')
   assert.deepEqual(filterOrders([{ id: 1, urgency: 'soon' }, { id: 2, urgency: 'urgent' }], { urgency: 'soon' }).map(order => order.id), [1])
   const beforeSchema = fs.readFileSync(path.join(root, 'server/sql/schema.sql'), 'utf8')
   assert(beforeSchema.includes("urgency ENUM('urgent','today','tomorrow','soon') NOT NULL"))
@@ -362,6 +399,6 @@ async function main() {
   testBoundariesAndCoupons()
   await testRoutes()
   await testDeliveryOptions()
-  console.log(`Itemized bundle checks passed: ${cases} frontend/backend cases, three delivery options, creation-based deadlines, review guards, fee thresholds, coupons, V2 compatibility, V3 snapshots and quote validation.`)
+  console.log(`Itemized bundle checks passed: ${cases} frontend/backend cases, three delivery options, creation-based deadlines, fee thresholds, coupons, V2 compatibility, V3 snapshots and quote validation.`)
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

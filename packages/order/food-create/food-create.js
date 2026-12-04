@@ -1,8 +1,9 @@
 // 外卖代取下单页。已接后端：上传取餐凭证 → POST /mini/orders（orderType=food）→ 支付/进详情。
-// 前端按校区门控（仅华师南海），首页入口按审核模式门控；服务端报价、取餐点/楼栋映射、营业时段校验在后端兜底。
+// 前端按校区门控（仅华师南海）；服务端报价、取餐点/楼栋映射、营业时段校验在后端兜底。
 const createPage = require('../../../utils/page')
 const store = require('../../../utils/store')
 const orderApi = require('../../../utils/order-api')
+const { offerCashier, offerWechatPayment, resumeCashier, suspendCashier } = require('../../../utils/xorpay-cashier')
 const { checkImages } = require('../../../utils/content-security')
 const { ROUTES } = require('../../../config/constants')
 const { FOOD_PICKUP_POINTS, FOOD_BUILDING_9_FEE, FOOD_DELIVERY_MINUTES, isFoodBuilding9, resolveFoodPickupLocation } = require('../../../config/food')
@@ -90,12 +91,14 @@ createPage({
     this.recompute()
     this.refreshCoupons(true)
   },
+  onHide() { suspendCashier(this) },
   onShow() {
     if (!this.data.notAvailable) {
       this.setData({ user: store.getUser() || {} })
       this.recompute()
       this.refreshCoupons(false)
       this.resumePaymentCheck()
+      resumeCashier(this, orderApi.getOrder, order => this.finishPayment(order), id => this.openOrderDetail(id))
     }
   },
   onReady() {
@@ -268,7 +271,7 @@ createPage({
       this.pendingPayOrderId = order.id
       const payable = Math.max(0, Number(order.originalPrice) - Number(order.discountAmount))
       this.setData({ orderPayableText: money(payable) })
-      if (this.data.reviewMode || order.status !== 'unpaid' || payable <= 0) {
+      if (order.status !== 'unpaid' || payable <= 0) {
         this.openOrderDetail(order.id, '提交成功')
         return
       }
@@ -280,14 +283,25 @@ createPage({
     })
   },
   requestPaymentSign(orderId) {
-    if (this.data.reviewMode) return Promise.resolve()
     wx.showLoading({ title: '获取支付信息…' })
     return orderApi.getPaymentSign(orderId).then(params => {
       const app = typeof getApp === 'function' ? getApp() : null
       return Promise.resolve(app && app.settingsRefreshTask).catch(() => {}).then(() => params)
     }).then(params => {
       wx.hideLoading()
-      if (this.data.reviewMode) { this.setData({ submitting: false }); return }
+      if (params && (params.jsapi || params.paymentConfirmed)) {
+        this.setData({ submitting: false })
+        offerWechatPayment(this, params, orderId, {
+          refresh: orderApi.getOrder, confirm: orderApi.confirmWechatPayment,
+          onSettled: paid => this.finishPayment(paid), onPending: id => this.openOrderDetail(id)
+        })
+        return
+      }
+      if (params && params.cashier) {
+        this.setData({ submitting: false })
+        offerCashier(this, params, orderId, () => this.openOrderDetail(orderId))
+        return
+      }
       const qrImage = params && (params.qrImageUrl || params.qrImage)
       if (!qrImage) throw new Error('支付服务暂不可用')
       this.setData({ payQrImage: qrImage, showPayQr: true, submitting: false })
@@ -295,10 +309,9 @@ createPage({
     }).catch(() => {
       wx.hideLoading()
       this.setData({ submitting: false })
-      if (this.data.reviewMode) return null
       wx.showModal({
         title: '订单已创建',
-        content: '暂时未能加载支付二维码，请前往订单详情继续支付。',
+        content: '暂时未能获取支付信息，请前往订单详情继续支付。',
         showCancel: false,
         success: () => this.openOrderDetail(orderId)
       })
@@ -311,7 +324,7 @@ createPage({
     if (this.pendingPayOrderId) this.openOrderDetail(this.pendingPayOrderId)
   },
   previewPayQr() {
-    if (!this.data.reviewMode && this.data.payQrImage) wx.previewImage({ urls: [this.data.payQrImage] })
+    if (this.data.payQrImage) wx.previewImage({ urls: [this.data.payQrImage] })
   },
   startPaymentPolling() {
     const orderId = this.pendingPayOrderId

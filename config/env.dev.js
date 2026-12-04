@@ -1,9 +1,9 @@
 module.exports = {
   name: 'development',
-  apiBaseUrl: 'https://api.scnutalk.com',
-  uploadBaseUrl: 'https://api.scnutalk.com',
-  downloadBaseUrl: 'https://api.scnutalk.com',
-  webBaseUrl: 'https://api.scnutalk.com',
+  apiBaseUrl: 'https://api.example.edu',
+  uploadBaseUrl: 'https://api.example.edu',
+  downloadBaseUrl: 'https://api.example.edu',
+  webBaseUrl: 'https://api.example.edu',
   appId: 'touristappid',
   analyticsKey: '',
   enableMock: false,

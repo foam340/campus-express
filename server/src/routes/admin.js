@@ -202,11 +202,9 @@ async function readSettings(executor = pool, campus = 'nanhai') {
     observationHours: Number(item.observation_hours),
     claimLimit: Number(item.claim_limit),
     commissionRate: Number(item.commission_rate),
+    newAppGuestBrowse: Number(item.new_app_guest_browse) === 1,
     serviceStatus: item.service_status || 'open',
-    serviceNotice: item.service_notice || '',
-    // 管理台「平台设置」要显示审核模式当前状态，故带出。PUT /settings 的字段白名单不含 review_mode，
-    // 保存业务参数不会误改它——两者互相独立，只能走 POST /settings/review-mode。
-    reviewMode: Boolean(item.review_mode)
+    serviceNotice: item.service_notice || ''
   }
 }
 
@@ -864,31 +862,42 @@ router.post('/rider-applications/:id/review', requireRoles('operator'), requireI
     if (!application) throw new HttpError(404, '骑手申请不存在', 'RIDER_APPLICATION_NOT_FOUND')
     if (application.status !== 'pending') throw new HttpError(409, '该申请已经处理', 'RIDER_APPLICATION_REVIEWED')
     const status = approved ? 'approved' : 'rejected'
+    if (approved) {
+      const campus = normalizeCampusLenient(currentUser.campus)
+      const [existing] = await connection.execute(
+        'SELECT id FROM riders WHERE user_id = ? FOR UPDATE', [currentUser.id]
+      )
+      try {
+        if (existing.length) {
+          // Keep existing contact details, balances and history on this user's own record.
+          await connection.execute(
+            `UPDATE riders SET application_id = ?, name = ?, student_id = ?, campus = ?, status = 'approved',
+                 name_note = COALESCE(NULLIF(?, ''), name_note), gender = COALESCE(?, gender), updated_at = UTC_TIMESTAMP()
+               WHERE id = ? AND user_id = ?`,
+            [id, application.name, application.student_id, campus, application.real_name || null,
+             application.gender || null, existing[0].id, currentUser.id]
+          )
+        } else {
+          await connection.execute(
+            `INSERT INTO riders
+               (user_id, application_id, name, student_id, phone, phone_namespace, name_note, gender, campus, status,
+                valid_overtimes, history_overtimes, available_balance, frozen_balance, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 0, 0, 0, 0, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
+            [currentUser.id, id, application.name, application.student_id, application.phone, currentUser.wechat_app_id || '',
+             application.real_name || null, application.gender || null, campus]
+          )
+        }
+      } catch (error) {
+        if (error.code !== 'ER_DUP_ENTRY') throw error
+        throw new HttpError(409, '骑手资料冲突：请核对该小程序内是否已有相同联系电话或骑手档案', 'RIDER_APPROVAL_CONFLICT')
+      }
+    }
     await connection.execute(
       `UPDATE rider_applications
           SET status = ?, review_reason = ?, reviewed_by = ?, reviewed_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP()
         WHERE id = ?`,
       [status, reason, request.admin.id, id]
     )
-    if (approved) {
-      const campus = normalizeCampusLenient(currentUser.campus)
-      // 申请人自报的真实姓名/性别随审核通过写入骑手记录（§79）；重复审核时只在自报值非空时覆盖，
-      // 避免抹掉客服后来手改的姓名备注/性别。phone 同理不在更新列里（双号码设计，§78）。
-      await connection.execute(
-        `INSERT INTO riders
-           (user_id, application_id, name, student_id, phone, name_note, gender, campus, status, valid_overtimes, history_overtimes,
-            available_balance, frozen_balance, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', 0, 0, 0, 0, UTC_TIMESTAMP(), UTC_TIMESTAMP())
-         ON DUPLICATE KEY UPDATE
-           application_id = VALUES(application_id), name = VALUES(name), student_id = VALUES(student_id),
-           campus = VALUES(campus), status = 'approved',
-           name_note = COALESCE(NULLIF(VALUES(name_note), ''), name_note),
-           gender = COALESCE(VALUES(gender), gender),
-           updated_at = UTC_TIMESTAMP()`,
-        [application.user_id, id, application.name, application.student_id, application.phone,
-         application.real_name || null, application.gender || null, campus]
-      )
-    }
     await writeAudit(connection, request, approved ? 'rider_application_approved' : 'rider_application_rejected', 'rider_application', id, { reason, realName: application.real_name || '', gender: application.gender || '' })
     return { id: String(id), status, statusText: statusLabels[status] }
   })
@@ -944,7 +953,12 @@ router.post('/riders/:id/phone', requireRoles('operator'), requireIdempotency, a
     const before = rider.phone || ''
     const after = phone
     if (before === after) return { id: String(id), phone: after }
-    await connection.execute('UPDATE riders SET phone = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [after, id])
+    try {
+      await connection.execute('UPDATE riders SET phone = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?', [after, id])
+    } catch (error) {
+      if (error.code !== 'ER_DUP_ENTRY') throw error
+      throw new HttpError(409, '该小程序已有骑手使用此联系电话', 'RIDER_PHONE_CONFLICT')
+    }
     await writeAudit(connection, request, 'rider_phone_updated', 'rider', id, { before, after })
     return { id: String(id), phone: after }
   })
@@ -1290,21 +1304,6 @@ router.post('/coupon-codes', requireRoles('operator'), requireIdempotency, async
   return sendIdempotent(request, response, result, 201)
 }))
 
-router.post('/settings/review-mode', requireRoles('admin'), asyncRoute(async (request, response) => {
-  const enabled = validate.boolean(request.body && request.body.enabled, '审核模式')
-  await transaction(async connection => {
-    // 这是整站开关（review_mode=1 时用户付不了钱、骑手钱包不加载），必须留痕，否则查不出是谁在什么时候翻的。
-    const [result] = await connection.execute(
-      'UPDATE platform_settings SET review_mode = ?, updated_at = UTC_TIMESTAMP() WHERE campus IS NOT NULL',
-      [enabled ? 1 : 0]
-    )
-    // 设置行不存在时不能写审计——否则日志会记下一次并未发生的变更。
-    if (!result.affectedRows) throw new HttpError(503, '平台设置尚未初始化', 'SETTINGS_NOT_INITIALIZED')
-    await writeAudit(connection, request, 'review_mode_updated', 'platform_settings', '1', { reviewMode: enabled })
-  })
-  return ok(response, { reviewMode: enabled })
-}))
-
 router.get('/withdrawals', requireRoles('finance', 'auditor'), asyncRoute(async (request, response) => {
   const campus = resolveAdminCampus(request)
   const [items] = await pool.query(
@@ -1544,6 +1543,23 @@ router.put('/settings/service-status', requireRoles('admin'), requireIdempotency
     if (!updateResult.affectedRows) throw new HttpError(503, '平台设置尚未初始化', 'SETTINGS_NOT_INITIALIZED')
     await writeAudit(connection, request, 'platform_settings_updated', 'platform_settings', '1', settings)
     return readSettings(connection)
+  })
+  return sendIdempotent(request, response, saved)
+}))
+
+router.put('/settings/guest-browse', requireRoles('admin'), requireIdempotency, asyncRoute(async (request, response) => {
+  const enabled = validate.boolean(request.body && request.body.enabled, '访客浏览开关')
+  const saved = await transaction(async connection => {
+    const [rows] = await connection.execute('SELECT campus, new_app_guest_browse FROM platform_settings WHERE campus IS NOT NULL FOR UPDATE')
+    if (!rows.some(row => row.campus === DEFAULT_CAMPUS)) throw new HttpError(503, '平台设置尚未初始化', 'SETTINGS_NOT_INITIALIZED')
+    if (rows.some(row => Number(row.new_app_guest_browse) !== Number(enabled))) {
+      await connection.execute(
+        `UPDATE platform_settings SET new_app_guest_browse = ?, updated_by = ?, updated_at = UTC_TIMESTAMP()
+          WHERE campus IS NOT NULL`, [Number(enabled), request.admin.id]
+      )
+      await writeAudit(connection, request, 'new_app_guest_browse_updated', 'platform_settings', 'all', { enabled })
+    }
+    return { newAppGuestBrowse: enabled }
   })
   return sendIdempotent(request, response, saved)
 }))
