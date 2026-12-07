@@ -10,6 +10,10 @@ const { wechatDirectPay } = require('../../../config/index')
 const HOME_FRESH_MS = 5 * 1000
 const ENTRY_HINT_DELAY_MS = 300
 
+function settingsContext(user = store.getUser()) {
+  return user ? JSON.stringify([store.getAccountRevision?.() || 0, user.id || '', user.campus || 'nanhai']) : ''
+}
+
 function getHomeShareOptions() {
   return {
     title: '快递到宿舍，少跑一趟路',
@@ -35,6 +39,7 @@ createPage({
     user: {}, activeOrder: null, settings: {}, serviceClosed: false, serviceNotice: '',
     showFoodEntry: false,
     showCouponGift: false, couponGifts: [],
+    settingsPending: false, settingsUnavailable: false, settingsHint: false,
     guest: false, guestSmallPrice: '', homeLoading: false, entryPending: !!wechatDirectPay, entryUnavailable: false, entryHint: false
   },
   onShow() {
@@ -59,7 +64,7 @@ createPage({
     })
   },
   onHide() { this.homeEntry = null },
-  onUnload() { this.homeEntry = null },
+  onUnload() { this.homeEntry = null; this.homeRefreshTask = null },
   refreshHome() {
     const app = getApp()
     if (!store.isRegistrationComplete()) {
@@ -72,7 +77,7 @@ createPage({
       modeStore.setMode('user')
       const settings = store.getSettings('nanhai')
       const price = Number(settings.itemPricing?.small?.campus)
-      this.$setDataChanged({ entryPending: false, entryUnavailable: false, entryHint: false, guest: true, user: {}, activeOrder: null, showCouponGift: false, couponGifts: [],
+      this.$setDataChanged({ entryPending: false, entryUnavailable: false, entryHint: false, settingsPending: false, settingsUnavailable: false, settingsHint: false, guest: true, user: {}, activeOrder: null, showCouponGift: false, couponGifts: [],
         settings, showFoodEntry: true, serviceClosed: settings.serviceStatus === 'closed', serviceNotice: settings.serviceNotice || '',
         homeLoading: false, guestSmallPrice: Number.isFinite(price) && price > 0 ? price.toFixed(2) : '' })
       return
@@ -84,37 +89,62 @@ createPage({
     modeStore.setMode('user')
     const user = store.getUser()
     if (!user) { wx.reLaunch({ url:ROUTES.welcome }); return }
-    const settings = store.getSettings()
-    const cached = store.getOrders()
+    const campus = user.campus || 'nanhai'
+    const context = settingsContext(user)
+    const confirmed = !wechatDirectPay || this.confirmedSettingsContext === context
+    const currentTask = this.homeRefreshTask
+    const matchingTask = currentTask?.context === context
+    const fresh = this.homeFreshContext === context && Date.now() - this.homeRefreshedAt < HOME_FRESH_MS
+    const settings = store.getSettings(campus)
+    const cached = store.getOrders().filter(item => !item.campus || item.campus === campus)
     this.$setDataChanged({
       entryPending: false, entryUnavailable: false, entryHint: false, guest: false, user,
+      settingsPending: !confirmed,
+      settingsUnavailable: false,
+      settingsHint: matchingTask && this.data.settingsHint,
       activeOrder: cached.find(item => !['completed','cancelled'].includes(item.status)) || null,
       settings,
       showFoodEntry: canShowFoodEntry(user),
-      serviceClosed: settings.serviceStatus === 'closed',
+      serviceClosed: confirmed && settings.serviceStatus === 'closed',
       serviceNotice: settings.serviceNotice || ''
     })
-    if (this.homeRefreshedAt && Date.now() - this.homeRefreshedAt < HOME_FRESH_MS) return Promise.resolve()
-    if (this.homeRefreshTask) return this.homeRefreshTask
+    if (matchingTask) return currentTask.promise
+    if (fresh) return Promise.resolve()
+    const task = { context }
+    this.homeRefreshTask = task
+    const isCurrent = () => this.homeRefreshTask === task && !this.__pageUnloaded && settingsContext() === context
     if (!cached.some(item => !['completed','cancelled'].includes(item.status))) this.setData({ homeLoading: true })
-    this.homeRefreshTask = orderApi.getHomeOverview().then(overview => {
+    if (!confirmed) this.$setTimeout(() => {
+      if (isCurrent() && this.data.settingsPending) this.$setDataChanged({ settingsHint: true })
+    }, ENTRY_HINT_DELAY_MS)
+    // 新版已注册首页只使用 /mini/home 的权威设置，不把离线缓存当成服务确认。
+    task.promise = orderApi.getHomeOverview(() => {
+      if (!isCurrent()) throw new Error('HOME_CONTEXT_CHANGED')
+    }).then(overview => {
+      if (!isCurrent()) return
+      if (!overview.settings || !['open', 'closed'].includes(overview.settings.serviceStatus)) throw new Error('HOME_SETTINGS_MISSING')
       const orders = overview.orders
-      const nextSettings = store.setSettings(overview.settings)
+      const nextSettings = store.setSettings(overview.settings, campus)
       store.saveOrders(orders)
+      this.confirmedSettingsContext = context
+      this.homeFreshContext = context
+      this.homeRefreshedAt = Date.now()
       const activeOrder = orders.find(item => !['completed','cancelled'].includes(item.status)) || null
       this.$setDataChanged({
-        activeOrder,
-        settings: nextSettings,
-        showFoodEntry: canShowFoodEntry(user),
-        serviceClosed: nextSettings.serviceStatus === 'closed',
-        serviceNotice: nextSettings.serviceNotice || ''
+        activeOrder, settings: nextSettings, settingsPending: false, settingsUnavailable: false, settingsHint: false,
+        serviceClosed: nextSettings.serviceStatus === 'closed', serviceNotice: nextSettings.serviceNotice || ''
       })
-      this.homeRefreshedAt = Date.now()
       return this.checkCouponGifts(overview.coupons)
-    }).catch(() => {}).finally(() => { this.homeRefreshTask = null; this.setData({ homeLoading: false }) })
-    return this.homeRefreshTask
+    }).catch(() => {
+      if (isCurrent() && !confirmed) this.$setDataChanged({ settingsPending: false, settingsUnavailable: true, settingsHint: false })
+    }).finally(() => {
+      if (isCurrent()) this.setData({ homeLoading: false })
+      if (this.homeRefreshTask === task) this.homeRefreshTask = null
+    })
+    return task.promise
   },
   retryEntry() {
+    if (this.data.settingsUnavailable) return this.refreshHome()
     const app = getApp()
     if (this.data.entryPending) return
     this.$setDataChanged({ entryPending: true, entryUnavailable: false, entryHint: true })
@@ -142,6 +172,8 @@ createPage({
   },
   noop() {},
   goCreate() {
+    if (this.data.settingsPending) { this.$setDataChanged({ settingsHint: true }); return }
+    if (this.data.settingsUnavailable) return this.retryEntry()
     if (this.data.entryPending) {
       this.$setDataChanged({ entryHint: true })
       return
@@ -156,9 +188,8 @@ createPage({
     wx.navigateTo({ url: ROUTES.createOrder })
   },
   goFoodCreate() {
-    if (this.data.entryPending || this.data.entryUnavailable) return this.goCreate()
+    if (this.data.settingsPending || this.data.settingsUnavailable || this.data.entryPending || this.data.entryUnavailable || this.data.serviceClosed) return this.goCreate()
     if (this.data.guest) {
-      if (this.data.serviceClosed) return this.goCreate()
       return this.goRegister('food')
     }
     wx.navigateTo({ url: ROUTES.foodCreate })

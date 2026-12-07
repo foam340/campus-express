@@ -1,4 +1,4 @@
-// 外卖代取：前端配置（镜像 server/src/food-config.js；对齐 docs/plans/校园递小帮-外卖代拿机制设计方案.md）。
+// 南海外卖代取前端报价；后端计价在前端提审后同步。
 // 仅华师南海试行；已接后端（orderType=food 下单，服务端计价/校验为准，本文件仅用于前端展示与预填报价）。
 // 取餐点、基础费、9栋附加费、营业时段、30分钟送达时限、12项宿舍楼下映射均为负责人已确认项
 // （方案 §2 / §3.1 / §3.3 / §4.2.1）；满减不参与、抽成 10%、券按校区通用已确认。
@@ -10,10 +10,10 @@ const FOOD_BUILDING_9_FEE = 0.5
 
 // 取餐点：value 为稳定标识；area inside/outside/dorm（dorm = 按收货楼栋映射）；fee 为每单基础费（元）。
 const FOOD_PICKUP_POINTS = [
-  { value: 'north_gate', label: '北门', area: 'inside', fee: 1 },
-  { value: 'southeast_gate', label: '东南门', area: 'inside', fee: 1 },
-  { value: 'sunshine', label: '阳光', area: 'outside', fee: 1.5 },
-  { value: 'commercial_street', label: '商业街', area: 'inside', fee: 0.5 },
+  { value: 'north_gate', label: '北门', area: 'inside', fee: 2 },
+  { value: 'southeast_gate', label: '东南门', area: 'inside', fee: 2 },
+  { value: 'sunshine', label: '阳光', area: 'outside', fee: 3 },
+  { value: 'commercial_street', label: '商业街', area: 'inside', fee: 1 },
   { value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0.5 }
 ]
 
@@ -34,7 +34,7 @@ const FOOD_DORM_PICKUP_MAP = {
   '教师公寓B座': '您宿舍楼下'
 }
 
-// 送达 9 栋每单加 0.5 元（对所有取餐点均适用，方案 §3.1）。
+// 送达 9 栋每单加 0.5 元，宿舍楼下取餐除外。
 function isFoodBuilding9(building) {
   return String(building || '').trim().replace(/栋$/, '') === '9'
 }

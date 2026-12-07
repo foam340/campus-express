@@ -495,24 +495,56 @@ function matchRider(item, keyword) {
   return [item.name, item.nameNote, item.studentId, item.phone].some(value => String(value||'').toLowerCase().includes(needle))
 }
 
-async function renderRiders(filters={}) {
+async function renderRiders() {
   const data = await adminApi.riderOverview(currentCampus())
-  const keyword = String(filters.keyword||'').trim()
   const allRiders = data.riders||[]
-  const riders = allRiders.filter(item => matchRider(item, keyword))
+  const retiredCount = allRiders.filter(item => item.legacyRetired === true).length
   elements.pageContent.innerHTML = `
     ${pageHeading('骑手管理','审核新骑手申请，查看等级、经验、接单上限和超时记录；骑手名单支持按昵称、姓名备注、学号、手机号搜索。','<button class="secondary-button" data-action="refresh">刷新</button>')}
     <article class="panel"><div class="panel-header"><h4>待审核申请</h4><span>${(data.applications||[]).length} 条待处理</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>申请人</th><th>真实姓名</th><th>性别</th><th>学号</th><th>手机号</th><th>状态</th><th>操作</th></tr></thead><tbody>
     ${(data.applications||[]).map(item=>`<tr><td><span class="cell-main">${escapeHtml(item.name)}</span></td><td>${escapeHtml(item.realName||'—')}</td><td>${item.gender==='male'?'男':item.gender==='female'?'女':'—'}</td><td>${escapeHtml(item.studentId)}</td><td>${escapeHtml(item.phone)}</td><td>${statusPill(item.status,item.statusText)}</td><td><div class="table-actions"><button class="secondary-button" data-action="review-rider" data-id="${escapeHtml(item.id)}" data-approved="false">驳回</button><button class="secondary-button" data-action="review-rider" data-id="${escapeHtml(item.id)}" data-approved="true">通过</button></div></td></tr>`).join('')||emptyRow(7,'暂无骑手申请')}
     </tbody></table></div></article>
-    <article class="panel spaced-panel"><div class="panel-header"><h4>骑手名单</h4><span>${keyword?`匹配 ${riders.length} / ${allRiders.length} 人 · `:''}恢复资格会清零当前有效超时，历史记录保留</span></div><div class="panel-body">
-      <form id="riderFilter" class="toolbar"><label>搜索骑手<input name="keyword" value="${escapeHtml(keyword)}" placeholder="昵称 / 姓名备注 / 学号 / 手机号"></label><button class="primary-button" type="submit">查询</button><button class="ghost-button" type="button" data-action="reset-riders">重置</button></form>
-    </div><div class="table-wrap"><table class="data-table"><thead><tr><th>骑手</th><th>姓名备注</th><th>性别</th><th>手机号</th><th>等级 / 经验</th><th>当前任务</th><th>余额</th><th>观察期金额</th><th>资格</th><th>操作</th></tr></thead><tbody>
-    ${riders.map(item=>`<tr><td><span class="cell-main">${escapeHtml(item.name)}</span><span class="cell-sub">${escapeHtml(item.studentId)}</span></td><td><input class="name-note-input" data-name-note data-id="${escapeHtml(item.id)}" data-original="${escapeHtml(item.nameNote||'')}" value="${escapeHtml(item.nameNote||'')}" placeholder="点击填写" maxlength="40"></td><td><select class="gender-select" data-gender data-id="${escapeHtml(item.id)}"><option value=""${item.gender?'':' selected'}>未填</option><option value="male"${item.gender==='male'?' selected':''}>男</option><option value="female"${item.gender==='female'?' selected':''}>女</option></select></td><td><input class="phone-input" data-phone data-id="${escapeHtml(item.id)}" data-original="${escapeHtml(item.phone||'')}" value="${escapeHtml(item.phone||'')}" maxlength="11" placeholder="11位手机号"></td><td>Lv${Number(item.riderLevel)||1} ${escapeHtml(item.riderLevelName||'新手骑手')}<span class="cell-sub">${Number(item.experiencePoints)||0} 经验</span></td><td>${Number(item.activeOrders)||0}/${Number(item.maxActiveOrders)||3}</td><td>¥${money(item.availableBalance)}</td><td>¥${money(item.frozenBalance)}</td><td>${statusPill(item.status)}</td><td><div class="table-actions"><button class="secondary-button" data-action="rider-status" data-id="${escapeHtml(item.id)}" data-status-action="${item.status==='suspended'?'restore':'suspend'}">${item.status==='suspended'?'恢复资格':'暂停接单'}</button></div></td></tr>`).join('')||emptyRow(10,keyword?'没有匹配的骑手':'暂无骑手')}
-    </tbody></table></div></article>`
-  document.querySelector('#riderFilter')?.addEventListener('submit', event => {
-    event.preventDefault();const form=new FormData(event.currentTarget);renderViewWith(()=>renderRiders({keyword:String(form.get('keyword')||'').trim()}))
+    <article class="panel spaced-panel"><div class="panel-header"><h4>骑手名单</h4><span>恢复资格会清零当前有效超时，历史记录保留</span></div><div class="panel-body">
+      <form id="riderFilter" class="toolbar"><label>搜索骑手<input name="keyword" placeholder="昵称 / 姓名备注 / 学号 / 手机号"></label><button class="primary-button" type="submit">查询</button><button class="ghost-button" type="button" data-reset-rider-search>重置</button>${retiredCount ? `<label class="rider-history-toggle"><input type="checkbox" name="showRetired">显示旧版档案（${retiredCount}）</label>` : ''}</form>
+    </div><div class="table-wrap"><table class="data-table"><thead><tr><th>骑手</th><th>姓名备注</th><th>性别</th><th>手机号</th><th>等级 / 经验</th><th>当前任务</th><th>余额</th><th>观察期金额</th><th>资格</th><th>操作</th></tr></thead><tbody id="riderRows"></tbody></table></div></article>`
+  const form = elements.pageContent.querySelector('#riderFilter')
+  const rows = elements.pageContent.querySelector('#riderRows')
+  const history = form.elements.namedItem('showRetired')
+  const input = form.elements.namedItem('keyword')
+  let keyword = ''
+  rows.innerHTML = allRiders.map(item=>`<tr${item.legacyRetired === true ? ' hidden' : ''}><td><span class="cell-main">${escapeHtml(item.name)}</span><span class="cell-sub">${escapeHtml(item.studentId)}</span></td><td><input class="name-note-input" data-name-note data-id="${escapeHtml(item.id)}" data-original="${escapeHtml(item.nameNote||'')}" value="${escapeHtml(item.nameNote||'')}" placeholder="点击填写" maxlength="40"></td><td><select class="gender-select" data-gender data-id="${escapeHtml(item.id)}"><option value=""${item.gender?'':' selected'}>未填</option><option value="male"${item.gender==='male'?' selected':''}>男</option><option value="female"${item.gender==='female'?' selected':''}>女</option></select></td><td><input class="phone-input" data-phone data-id="${escapeHtml(item.id)}" data-original="${escapeHtml(item.phone||'')}" value="${escapeHtml(item.phone||'')}" maxlength="11" placeholder="11位手机号"></td><td>Lv${Number(item.riderLevel)||1} ${escapeHtml(item.riderLevelName||'新手骑手')}<span class="cell-sub">${Number(item.experiencePoints)||0} 经验</span></td><td>${Number(item.activeOrders)||0}/${Number(item.maxActiveOrders)||3}</td><td>¥${money(item.availableBalance)}</td><td>¥${money(item.frozenBalance)}</td><td>${item.legacyRetired === true ? '<span class="status-pill muted">旧版已退役</span>' : statusPill(item.status)}</td><td>${item.legacyRetired === true ? '—' : `<div class="table-actions"><button class="secondary-button" data-action="rider-status" data-id="${escapeHtml(item.id)}" data-status-action="${item.status==='suspended'?'restore':'suspend'}">${item.status==='suspended'?'恢复资格':'暂停接单'}</button></div>`}</td></tr>`).join('')
+  const riderRows = Array.from(rows.rows)
+  function filterRows() {
+    let matches = 0
+    riderRows.forEach((row, index) => {
+      const item = allRiders[index]
+      const searchable = {
+        ...item,
+        nameNote: row.querySelector('[data-name-note]').dataset.original,
+        phone: row.querySelector('[data-phone]').dataset.original
+      }
+      row.hidden = !(history?.checked || item.legacyRetired !== true) || !matchRider(searchable, keyword)
+      if (!row.hidden) matches++
+    })
+    rows.querySelector('[data-empty-rider-row]')?.remove()
+    if (!matches) {
+      const message = keyword ? '没有匹配的骑手' : retiredCount && !history?.checked ? '暂无日常骑手，可勾选「显示旧版档案」查看历史' : '暂无骑手'
+      rows.insertAdjacentHTML('beforeend', emptyRow(10, message))
+      rows.lastElementChild.dataset.emptyRiderRow = ''
+    }
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    keyword = input.value.trim()
+    filterRows()
   })
+  form.querySelector('[data-reset-rider-search]').addEventListener('click', () => {
+    input.value = ''
+    keyword = ''
+    filterRows()
+  })
+  history?.addEventListener('change', filterRows)
+  filterRows()
 }
 
 async function renderAfterSales() {
@@ -712,7 +744,6 @@ elements.pageContent.addEventListener('click',async event=>{
   const action=target.dataset.action
   if(action==='refresh'){switchView(currentView);return}
   if(action==='reset-orders'){renderViewWith(()=>renderOrders({}));return}
-  if(action==='reset-riders'){renderViewWith(()=>renderRiders({}));return}
   try {
     if(action==='view-order-attachments'){
       await openOrderAttachments(target.dataset.id);return

@@ -126,6 +126,9 @@ button:disabled{cursor:not-allowed;opacity:.5}
 .toolbar{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:20px}
 .toolbar label{flex:1;min-width:150px;color:var(--muted);font-size:var(--fs-caption)}
 .toolbar input,.toolbar select{height:40px;margin-top:6px}
+.toolbar .rider-history-toggle{flex:0 0 auto;min-width:0;min-height:var(--btn-min);display:inline-flex;align-items:center;gap:8px;padding-inline:8px;cursor:pointer}
+.toolbar .rider-history-toggle input{appearance:auto;width:16px;height:16px;margin:0;padding:0;accent-color:var(--primary);cursor:pointer}
+.toolbar .rider-history-toggle input:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
 /* ---------- 表格（表头/首列/末列固定 + 横向滚动） ---------- */
 .table-wrap{overflow:auto;position:relative}

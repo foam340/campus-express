@@ -818,8 +818,10 @@ router.get('/riders/overview', requireRoles('operator', 'auditor'), asyncRoute(a
     pool.query(
       `SELECT r.id, r.name, r.name_note, r.gender, r.student_id, r.phone, r.status, r.valid_overtimes,
               r.history_overtimes, r.experience_points, r.available_balance, r.frozen_balance,
-              COUNT(o.id) AS active_orders
+              COUNT(o.id) AS active_orders,
+              MAX(CASE WHEN u.wechat_app_id = '' THEN 1 ELSE 0 END) AS legacy_retired
          FROM riders r
+         LEFT JOIN users u ON u.id = r.user_id
          LEFT JOIN orders o ON o.rider_id = r.id
           AND o.status IN ('accepted','picked','delivering')
         WHERE r.campus = ?
@@ -840,7 +842,7 @@ router.get('/riders/overview', requireRoles('operator', 'auditor'), asyncRoute(a
       const progress = getRiderProgress(item.experience_points, item.active_orders)
       return {
         id: String(item.id), name: item.name, nameNote: item.name_note || '', gender: item.gender || '', studentId: item.student_id, phone: item.phone,
-        status: item.status, activeOrders: progress.activeCount,
+        status: item.status, legacyRetired: Number(item.legacy_retired) === 1, activeOrders: progress.activeCount,
         validOvertimes: Number(item.valid_overtimes), historyOvertimes: Number(item.history_overtimes),
         availableBalance: Number(item.available_balance), frozenBalance: Number(item.frozen_balance), experiencePoints: progress.experiencePoints,
         riderLevel: progress.level, riderLevelName: progress.levelName, maxActiveOrders: progress.maxActiveOrders

@@ -50,7 +50,11 @@ createPage({
       else this.finishPaymentSuccess()
     })
   },
-  onUnload() { this.loadSequence += 1; this.imageSourceOrder = null },
+  onUnload() {
+    this.loadSequence += 1
+    this.imageSourceOrder = null
+    if (this.deliveryUploadForm) orderApi.closeUploadSession(this.deliveryUploadForm)
+  },
   isCurrentLoad(sequence) { return !this.__pageUnloaded && sequence === this.loadSequence },
   retryImages() {
     if (!this.data.sensitiveVisible || !this.data.order || this.data.imageLoading || this.data.retryingImages) return
@@ -310,20 +314,24 @@ createPage({
     // 整个上传期间屏幕上原本没有任何反馈，骑手以为没点上就反复点，每点一次整批图片重传一遍。
     // 这里自己盖一层遮罩，把上传那段空窗一并盖住（request 自己的遮罩会无缝接上，不会中途消失）。
     wx.showLoading({ title: '正在提交…', mask: true })
-    return orderApi.updateRiderStatus(this.id, 'delivered', this.data.pendingDeliveryImages).then(order => {
+    if (!this.deliveryUploadForm) this.deliveryUploadForm = orderApi.openUploadSession(orderApi.UPLOAD_SCOPES.delivery)
+    return orderApi.updateRiderStatus(this.id, 'delivered', this.data.pendingDeliveryImages, this.deliveryUploadForm).then(order => {
       // 遮罩必须先关：wx.showModal 在遮罩未关闭时不会显示出来。
       wx.hideLoading()
+      if (this.__pageUnloaded) return
       this.setData({ pendingDeliveryImages: [] })
       return this.replaceOrder(order)
     }).then(() => {
+      if (this.__pageUnloaded) return
       wx.showModal({ title: '提示', content: '送达后12小时用户未确认将自动完成', showCancel: false })
     }).catch(error => {
       wx.hideLoading()
+      if (this.__pageUnloaded) return
       // 同 advance：失败可能是「服务端已生效、响应丢了」，重拉一次纠正按钮状态，
       // 否则按钮会永远停在「确认已送达」而每次都 409。
       this.refresh()
       wx.showToast({ title: String(error && error.message || 'DELIVERY_FAILED').slice(0, 20), icon: 'none' })
-    }).finally(() => this.setData({ submitting: false }))
+    }).finally(() => { if (!this.__pageUnloaded) this.setData({ submitting: false }) })
   },
   confirmReceipt() {
     const hours = Math.max(1, Number(this.data.order && this.data.order.observationHours) || Number(store.getSettings().observationHours) || 24)

@@ -46,7 +46,26 @@ createPage({
     })
     replaceRecycleData(this.recycleContext, this.pendingOrders)
   },
+  currentHallContext() {
+    const user = store.getUser()
+    return store.getAccountContext?.() || JSON.stringify([user?.id, user?.campus])
+  },
+  syncHallContext() {
+    const context = this.currentHallContext()
+    if (context !== this.hallContext) {
+      this.hallContext = context
+      this.hallRefreshedAt = 0
+      this.refreshTask = null
+      this.allOrders = []
+      this.taskCount = 0
+      this.currentPage = 1
+      this.pendingOrders = []
+      renderRecycleData(this, this.recycleContext, [], { listTotal: 0, taskCount: 0, hasMore: false, refreshing: false, loading: true })
+    }
+    return context
+  },
   onShow() {
+    this.syncHallContext()
     const user = store.getUser() || {}
     const settings = store.getSettings()
     const riderProgress = getRiderProgress(user.riderProgress || user)
@@ -81,9 +100,22 @@ createPage({
       return
     }
     modeStore.setMode('rider')
+    // 骑手直进不会请求用户首页；独立刷新大厅使用的停服状态，不阻塞列表首屏。
+    const app = typeof getApp === 'function' ? getApp() : null
+    if (app?.refreshSettings) {
+      const revision = store.getAccountRevision?.()
+      const current = () => !this.__pageUnloaded && store.getAccountRevision?.() === revision &&
+        store.getUser()?.id === user.id && (store.getUser()?.campus || 'nanhai') === campus
+      Promise.resolve(app.authReady).then(() => current() ? app.refreshSettings(false) : null).then(latest => {
+        if (latest && current()) this.$setDataChanged({ serviceClosed: latest.serviceStatus === 'closed', serviceNotice: latest.serviceNotice || '' })
+      }).catch(() => {})
+    }
     this.refresh()
   },
   refresh(options = {}) {
+    const context = this.syncHallContext()
+    const current = () => !this.__pageUnloaded && this.hallContext === context &&
+      this.currentHallContext() === context
     if (this.refreshTask) return this.refreshTask
     const manual = options.manual === true
     if (manual) this.setData({ refreshing: true })
@@ -93,7 +125,8 @@ createPage({
       this.applyFilter(this.data.filters, manual)
     }
     if (!manual && this.hallRefreshedAt && Date.now() - this.hallRefreshedAt < HALL_FRESH_MS) return Promise.resolve()
-    this.refreshTask = orderApi.listRiderHall().then(result => {
+    const task = orderApi.listRiderHall().then(result => {
+      if (!current()) return false
       // 可接性由后端统一判定下发 blocked/blockReason，前端不再本地藏单，只负责置灰展示
       this.allOrders = (result.items || []).map(item => {
         // 后端已按楼层算好性别（房间号仍隐藏）；后端未返回时按楼栋本地兜底
@@ -126,13 +159,15 @@ createPage({
       if (manual) wx.showToast({ title: '已刷新', icon: 'none' })
       return true
     }).catch(error => {
-      wx.showToast({ title:String(error && error.message || '订单大厅加载失败').slice(0,20), icon:'none' })
+      if (current()) wx.showToast({ title:String(error && error.message || '订单大厅加载失败').slice(0,20), icon:'none' })
       return false
     }).finally(() => {
+      if (this.refreshTask !== task) return
       this.refreshTask = null
-      if (manual) this.setData({ refreshing: false })
+      if (manual && current()) this.setData({ refreshing: false })
     })
-    return this.refreshTask
+    this.refreshTask = task
+    return task
   },
   manualRefresh() {
     if (this.refreshTask || this.data.refreshing) return
@@ -184,6 +219,12 @@ createPage({
   },
   onPullDownRefresh() { this.refresh().finally(() => wx.stopPullDownRefresh()) },
   grab(event) {
+    const context = this.syncHallContext()
+    const current = () => !this.__pageUnloaded && this.currentHallContext() === context && !!store.getUser()?.riderApproved
+    const checkContext = () => {
+      if (!current()) throw new Error('账号或校区已变更，请重新操作')
+    }
+    if (!current()) return
     if (this.data.serviceClosed) { wx.showModal({ title:'暂停服务', content: this.data.serviceNotice || '节假日小程序暂停服务，暂不接单', showCancel:false }); return }
     if (!canGrabOrder(this.data.taskCount, this.data.maxActiveOrders)) {
       wx.showToast({ title: `已达到${this.data.maxActiveOrders}单上限`, icon: 'none' })
@@ -203,12 +244,18 @@ createPage({
       content,
       confirmText: '确认抢单',
       success: result => {
-        if (!result.confirm) return
-        orderApi.acceptOrder(id).then(accepted => {
+        if (!result.confirm || !current()) return
+        orderApi.acceptOrder(id, checkContext).then(accepted => {
+          if (!current()) return
           if (accepted) store.saveOrders([accepted].concat(store.getOrders().filter(item => item.id !== accepted.id)))
           wx.showToast({ title: '抢单成功', icon: 'success' })
-          this.$setTimeout(() => wx.navigateTo({ url: `${ROUTES.orderDetail}?id=${encodeURIComponent(id)}&role=rider` }), 120)
-        }).catch(error => { wx.showToast({ title:String(error && error.message || '抢单失败').slice(0,20), icon:'none' }); this.refresh() })
+          this.$setTimeout(() => {
+            if (current()) wx.navigateTo({ url: `${ROUTES.orderDetail}?id=${encodeURIComponent(id)}&role=rider` })
+          }, 120)
+        }).catch(error => {
+          if (!current()) return
+          wx.showToast({ title:String(error && error.message || '抢单失败').slice(0,20), icon:'none' }); this.refresh()
+        })
       }
     })
   }

@@ -92,6 +92,7 @@ createPage({
     this.refreshCoupons(true)
   },
   onHide() { suspendCashier(this) },
+  onUnload() { if (this.uploadForm) orderApi.closeUploadSession(this.uploadForm) },
   onShow() {
     if (!this.data.notAvailable) {
       this.setData({ user: store.getUser() || {} })
@@ -126,7 +127,7 @@ createPage({
     const user = this.data.user || {}
     const point = this.data.pickupPoints.find(item => item.value === this.data.pickup)
     const baseFee = point ? point.fee : 0
-    const buildingFee = point && isFoodBuilding9(user.building) ? FOOD_BUILDING_9_FEE : 0
+    const buildingFee = point && point.value !== 'dorm_downstairs' && isFoodBuilding9(user.building) ? FOOD_BUILDING_9_FEE : 0
     const pickupLocation = this.data.pickup === 'dorm_downstairs' ? resolveFoodPickupLocation(user.building) : ''
     const beforeCoupon = baseFee + buildingFee
     const now = Date.now()
@@ -256,8 +257,11 @@ createPage({
     })
   },
   createOrder() {
+    if (this.data.submitting || this.__pageUnloaded) return
+    if (this.pendingPayOrderId) return this.openOrderDetail(this.pendingPayOrderId)
     this.setData({ submitting: true })
-    orderApi.createFoodOrder({
+    if (!this.uploadForm) this.uploadForm = orderApi.openUploadSession(orderApi.UPLOAD_SCOPES.pickup)
+    return orderApi.createFoodOrder({
       pickupPoint: this.data.pickup,
       pickupImage: this.data.pickupImage,
       pickupCode: this.data.pickupInfo,
@@ -265,7 +269,8 @@ createPage({
       note: this.note || '',
       couponId: this.data.selectedCouponId,
       quotedTotal: this.data.totalText
-    }).then(order => {
+    }, this.uploadForm).then(order => {
+      if (this.__pageUnloaded) return
       if (!order) throw new Error('提交失败')
       store.saveOrders([order].concat(store.getOrders().filter(item => item.id !== order.id)))
       this.pendingPayOrderId = order.id
@@ -277,7 +282,17 @@ createPage({
       }
       return this.requestPaymentSign(order.id)
     }).catch(error => {
+      if (this.__pageUnloaded) return
       this.setData({ submitting: false })
+      if (error?.code === 'PICKUP_REVIEW_REQUIRED' || error?.code === 'SUBMISSION_RESULT_UNKNOWN') {
+        const canReplay = error.code === 'SUBMISSION_RESULT_UNKNOWN' && this.uploadForm?.pending && !this.uploadForm.pending.blocked &&
+          Date.now() < this.uploadForm.pending.replayUntil
+        wx.showModal({ title: '请核对上次提交', content: canReplay
+          ? '请先查看订单。若继续留在当前页面，可用原提交重试。'
+          : '请到订单列表核对上次提交结果，避免重复下单。', confirmText: '查看订单',
+          success: result => { if (result.confirm) wx.switchTab({ url: ROUTES.orders }) } })
+        return
+      }
       const message = String(error && error.message || '提交失败')
       wx.showToast({ title: message.slice(0, 20), icon: 'none' })
     })

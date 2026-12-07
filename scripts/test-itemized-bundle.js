@@ -55,7 +55,7 @@ function loadPage() {
       if (name === '../../../utils/page') return value => { definition = value }
       if (name === '../../../utils/store') return store
       if (name === '../../../utils/content-security') return {}
-      if (name === '../../../utils/order-api') return { createOrder(input) { submitted = input; return Promise.resolve({ id: 'new', status: 'waiting' }) } }
+      if (name === '../../../utils/order-api') return { UPLOAD_SCOPES: { pickup: 'pickup' }, openUploadSession: () => ({}), createOrder(input) { submitted = input; return Promise.resolve({ id: 'new', status: 'waiting' }) } }
       return require(path.resolve(root, 'packages/order/create', name))
     }
   })
@@ -211,6 +211,7 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
       if (name === 'express') return { Router: () => router }
       if (name === 'express-rate-limit') return () => () => {}
       if (name === 'crypto') return require('crypto')
+      if (name === '../config') return { newAppOnlyRiderAcceptCampuses: [] }
       if (name === '../db') return { pool: db, transaction: callback => callback(db) }
       if (name === '../idempotency') return { sendIdempotent: (request, response, data) => response.json(data) }
       if (name === '../campus-change') return { lockCampusUser: async () => user }

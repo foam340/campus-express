@@ -17,10 +17,10 @@ const FOOD_COMMISSION_RATE = 10
 
 // 取餐点：value 稳定标识；area ∈ inside/outside/dorm；fee 每单基础费（元）。
 const FOOD_PICKUP_POINTS = Object.freeze([
-  Object.freeze({ value: 'north_gate', label: '北门', area: 'inside', fee: 1 }),
-  Object.freeze({ value: 'southeast_gate', label: '东南门', area: 'inside', fee: 1 }),
-  Object.freeze({ value: 'sunshine', label: '阳光', area: 'outside', fee: 1.5 }),
-  Object.freeze({ value: 'commercial_street', label: '商业街', area: 'inside', fee: 0.5 }),
+  Object.freeze({ value: 'north_gate', label: '北门', area: 'inside', fee: 2 }),
+  Object.freeze({ value: 'southeast_gate', label: '东南门', area: 'inside', fee: 2 }),
+  Object.freeze({ value: 'sunshine', label: '阳光', area: 'outside', fee: 3 }),
+  Object.freeze({ value: 'commercial_street', label: '商业街', area: 'inside', fee: 1 }),
   Object.freeze({ value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0.5 })
 ])
 

@@ -1,5 +1,6 @@
 const path = require('path')
 const dotenv = require('dotenv')
+const { CAMPUSES } = require('./campus-config')
 
 dotenv.config({ path: path.resolve(__dirname, '..', '.env'), quiet: true })
 
@@ -46,6 +47,16 @@ const wechatNewAppSecret = String(process.env.WECHAT_NEW_APP_SECRET || '').trim(
 if ((wechatNewAppId || wechatNewAppSecret) &&
     (!/^wx[a-zA-Z0-9]{16}$/.test(wechatNewAppId) || wechatNewAppId === wechatAppId || Buffer.byteLength(wechatNewAppSecret, 'utf8') < 16)) {
   throw new Error('新小程序 AppID 或 AppSecret 配置无效')
+}
+
+const newAppOnlyRiderAcceptCampuses = Object.freeze([...new Set(
+  String(process.env.NEW_APP_ONLY_RIDER_ACCEPT_CAMPUSES || '').trim().split(',').map(value => value.trim()).filter(Boolean)
+)])
+if (newAppOnlyRiderAcceptCampuses.some(campus => !CAMPUSES.includes(campus))) {
+  throw new Error('NEW_APP_ONLY_RIDER_ACCEPT_CAMPUSES 包含未知校区')
+}
+if (newAppOnlyRiderAcceptCampuses.length && !wechatNewAppId) {
+  throw new Error('限制旧版接单前必须配置新小程序')
 }
 
 const wechatAccountLinkEnabled = enabled('WECHAT_ACCOUNT_LINK_ENABLED')
@@ -95,6 +106,7 @@ module.exports = Object.freeze({
   wechatAppSecret,
   wechatNewAppId,
   wechatNewAppSecret,
+  newAppOnlyRiderAcceptCampuses,
   wechatAccountLinkEnabled,
   wechatAccountLinkCaptureEnabled,
   wechatRequestTimeout: integer('WECHAT_REQUEST_TIMEOUT', 8000, 3000, 20000),

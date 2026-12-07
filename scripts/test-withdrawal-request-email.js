@@ -163,6 +163,7 @@ function routeHarness(options = {}) {
   const actual = new Set(['http', 'validation', 'business-rules', 'campus-config', 'item-pricing', 'order-privacy', 'rider-level'])
   const dependencies = {
     express: { Router: () => router }, 'express-rate-limit': () => noop,
+    '../config': { newAppOnlyRiderAcceptCampuses: [] },
     '../db': db, '../idempotency': idempotency,
     '../mini-auth': { authenticateMini: noop },
     '../rider-notify': { notifyWithdrawalRequest(id) {

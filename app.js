@@ -29,6 +29,8 @@ App({
         if (result && result.registered && result.user) {
           const synchronizedUser = store.completeRegistration(result.user)
           state.setState({ user: synchronizedUser })
+          // 启动期若有匿名设置请求留下的节流时间戳，登录后允许首次按真实校区刷新。
+          this.markAccountReady()
         } else if (wechatDirectPay && result && result.registered === false) {
           store.clearAccountData()
         }
@@ -71,34 +73,48 @@ App({
     // Public settings: visitors have no campus assignment. Never infer someone's campus from this flag.
     const task = Promise.resolve(this.authReady).then(async auth => {
       if (store.isRegistrationComplete()) {
+        // 已注册用户：设置由首页的 /mini/home 随订单一起刷新（工程优化方案 P1），
+        // 这里只做身份判断，不再串行等待一次独立的 /mini/settings。
         this.guestBrowseEnabled = false
         this.guestEntryUnavailable = false
-        await this.refreshSettings(false).catch(() => {})
-        return
+        return 'home-will-refresh'
       }
       if (auth?.registered !== false) {
         this.guestBrowseEnabled = false
         this.guestEntryUnavailable = false
-        return
+        return 'guest-disabled'
       }
       const settings = await orderApi.getMiniSettings('nanhai').catch(() => null)
       this.guestEntryUnavailable = !settings
       this.guestBrowseEnabled = !!(settings && settings.newAppGuestBrowse === true)
       if (settings) store.setSettings(settings, 'nanhai')
+      return 'guest-checked'
     }).finally(() => { this.guestEntryTask = null })
     this.guestEntryTask = this.entryReady = task
     return task
   },
   refreshSettings(force) {
-    const now = Date.now()
-    if (!force && now - Number(this.settingsRefreshedAt || 0) < 60 * 1000) return Promise.resolve(store.getSettings())
-    if (this.settingsRefreshTask) return this.settingsRefreshTask
-    const campus = (store.getUser() || {}).campus || 'nanhai'
-    this.settingsRefreshTask = orderApi.getMiniSettings(campus).then(settings => {
+    const user = store.getUser()
+    const campus = user?.campus || 'nanhai'
+    const getKey = current => JSON.stringify([store.getAccountRevision?.() || 0, current?.id || '', current?.campus || 'nanhai'])
+    const key = getKey(user)
+    if (this.settingsRefreshTask && this.settingsRefreshKey === key) return this.settingsRefreshTask
+    if (!force && this.settingsFreshKey === key && Date.now() - this.settingsRefreshedAt < 60 * 1000) {
+      return Promise.resolve(store.getSettings(campus))
+    }
+    this.settingsRefreshKey = key
+    const task = orderApi.getMiniSettings(campus).then(settings => {
+      if (getKey(store.getUser()) !== key) return null
+      const saved = store.setSettings(settings, campus)
+      this.settingsFreshKey = key
       this.settingsRefreshedAt = Date.now()
-      return store.setSettings(settings, campus)
-    }).finally(() => { this.settingsRefreshTask = null })
-    return this.settingsRefreshTask
+      return saved
+    }).finally(() => { if (this.settingsRefreshTask === task) this.settingsRefreshTask = null })
+    this.settingsRefreshTask = task
+    return task
+  },
+  markAccountReady() {
+    this.settingsFreshKey = null
   },
   onHide() {
     if (this.routeGuardTimer) clearTimeout(this.routeGuardTimer)

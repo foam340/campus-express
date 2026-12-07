@@ -19,7 +19,7 @@ createPage({
   data: {
     filter: 'all', recycleOrders: [], listTotal: 0, loading: true, hasMore: false,
     listWidth: viewport.width, listHeight: viewport.height, listItemHeight: itemHeight, listItemGap: itemGap,
-    needLogin: false
+    needLogin: false, pendingPickupReview: false, pickupReviewReady: false
   },
   onReady() {
     this.recycleContext = createRecycleList({
@@ -41,26 +41,88 @@ createPage({
   },
   showOrders() {
     if (!store.isRegistrationComplete()) {
+      this.allOrders = []
+      this.applyFilter(this.data.filter, true)
       this.$setDataChanged({ needLogin: true, loading: false })
       return
     }
-    this.$setDataChanged({ needLogin: false })
+    this.pickupReviewSnapshot = null
+    this.$setDataChanged({ needLogin: false, pendingPickupReview: !!orderApi.getPendingPickupReview(), pickupReviewReady: false })
     this.refresh()
   },
   refresh(options = {}) {
+    const context = store.getAccountContext()
+    if (this.listContext !== context) {
+      this.listContext = context
+      this.ordersRefreshTask = null
+      this.ordersRefreshedAt = 0
+      this.currentPage = 1
+    }
+    const current = () => !this.__pageUnloaded && store.getAccountContext() === context
+
     const resetPage = options.resetPage === true || !this.currentPage
     const orders = store.getOrders()
     this.allOrders = orders
     this.applyFilter(this.data.filter, resetPage)
     if (options.force !== true && this.ordersRefreshedAt && Date.now() - this.ordersRefreshedAt < ORDERS_FRESH_MS) return Promise.resolve()
+    if (this.reviewingPickup) return Promise.resolve()
     if (this.ordersRefreshTask) return this.ordersRefreshTask
-    this.ordersRefreshTask = orderApi.listMyOrders().then(items => {
+    const sequence = this.nextOrdersSequence()
+    const checkContext = () => { if (!current() || this.ordersSequence !== sequence) throw new Error('ORDERS_LIST_SUPERSEDED') }
+    this.pickupReviewSnapshot = null
+    this.$setDataChanged({ pickupReviewReady: false })
+    const task = orderApi.listMyOrders({ checkContext }).then(items => {
+      if (!current() || this.ordersSequence !== sequence) return
       store.saveOrders(items)
       this.allOrders = items
       this.ordersRefreshedAt = Date.now()
       this.applyFilter(this.data.filter, resetPage)
-    }).catch(() => {}).finally(() => { this.ordersRefreshTask = null })
-    return this.ordersRefreshTask
+    }).catch(() => {}).finally(() => { if (this.ordersRefreshTask === task) this.ordersRefreshTask = null })
+    this.ordersRefreshTask = task
+    return task
+  },
+  nextOrdersSequence() {
+    this.ordersSequence = (this.ordersSequence || 0) + 1
+    return this.ordersSequence
+  },
+  async reviewPendingPickup() {
+    if (this.reviewingPickup) return
+    const pending = orderApi.getPendingPickupReview()
+    if (!pending) { this.$setDataChanged({ pendingPickupReview: false, pickupReviewReady: false }); return }
+    const context = store.getAccountContext()
+    const current = () => !this.__pageUnloaded && store.getAccountContext() === context
+    if (this.pickupReviewSnapshot?.context === context && this.pickupReviewSnapshot.requestKey === pending.requestKey &&
+        this.pickupReviewSnapshot.sequence === this.ordersSequence) {
+      const snapshot = this.pickupReviewSnapshot
+      wx.showModal({ title: '确认核对完成', content: '请确认已检查订单列表：已有对应订单就继续处理原单；确实没有时再重新下单。',
+        confirmText: '已核对', cancelText: '继续查看', success: result => {
+          if (result.confirm && current() && snapshot === this.pickupReviewSnapshot && snapshot.sequence === this.ordersSequence && orderApi.confirmPickupReview(pending.requestKey)) {
+            this.pickupReviewSnapshot = null
+            this.$setDataChanged({ pendingPickupReview: false, pickupReviewReady: false })
+          }
+        } })
+      return
+    }
+    const eligibleBeforeRequest = Date.now() - pending.startedAt >= 5 * 60 * 1000
+    const sequence = this.nextOrdersSequence()
+    this.ordersRefreshTask = null
+    this.reviewingPickup = true
+    try {
+      const items = await orderApi.listMyOrders({ fresh: true })
+      if (!current() || this.ordersSequence !== sequence) return
+      store.saveOrders(items)
+      this.allOrders = items
+      this.applyFilter('all', true)
+      if (!eligibleBeforeRequest) {
+        wx.showModal({ title: '已刷新订单', content: '请核对最新订单。上次请求仍可能在处理中，提交满 5 分钟后可重新核对并解除保护。', showCancel: false })
+        return
+      }
+      this.pickupReviewSnapshot = { context, requestKey: pending.requestKey, sequence }
+      this.$setDataChanged({ pickupReviewReady: true })
+      wx.showToast({ title: '请先查看订单列表', icon: 'none' })
+    } catch (_) {
+      if (current()) wx.showToast({ title: '无法刷新订单，请稍后再试', icon: 'none' })
+    } finally { this.reviewingPickup = false }
   },
   filterOrders(filter) {
     const orders = Array.isArray(this.allOrders) ? this.allOrders : []

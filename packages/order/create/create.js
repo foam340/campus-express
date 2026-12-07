@@ -177,6 +177,7 @@ createPage({
     }).catch(() => {})
   },
   onHide() { suspendCashier(this) },
+  onUnload() { if (this.uploadForm) orderApi.closeUploadSession(this.uploadForm) },
   onShow() {
     this.refresh(this.data.cards, { user: store.getUser() || {} })
     this.refreshCoupons(false)
@@ -487,8 +488,11 @@ createPage({
     })
   },
   createOrder() {
+    if (this.data.submitting || this.__pageUnloaded) return
+    if (this.pendingPayOrderId) return this.openOrderDetail(this.pendingPayOrderId)
     this.setData({ submitting: true })
-    orderApi.createOrder({
+    if (!this.uploadForm) this.uploadForm = orderApi.openUploadSession(orderApi.UPLOAD_SCOPES.pickup)
+    return orderApi.createOrder({
       items: this.data.cards.map(card => ({ image: card.image, scope: card.scope, size: card.size })),
       urgency: this.data.urgency,
       toDoor: this.data.deliveryMode === 'door',
@@ -500,7 +504,8 @@ createPage({
       pickupStation: this.data.stations.length ? this.data.pickupStation : '',
       building: this.data.stations.length ? String((this.data.user || {}).building || '').trim() : '',
       room: this.data.stations.length ? String((this.data.user || {}).room || '').trim() : ''
-    }).then(order => {
+    }, this.uploadForm).then(order => {
+      if (this.__pageUnloaded) return
       if (!order) throw new Error('提交失败')
       store.saveOrders([order].concat(store.getOrders().filter(item => item.id !== order.id)))
       this.pendingPayOrderId = order.id
@@ -512,7 +517,17 @@ createPage({
       }
       return this.requestPaymentSign(order.id)
     }).catch(error => {
+      if (this.__pageUnloaded) return
       this.setData({ submitting: false })
+      if (error?.code === 'PICKUP_REVIEW_REQUIRED' || error?.code === 'SUBMISSION_RESULT_UNKNOWN') {
+        const canReplay = error.code === 'SUBMISSION_RESULT_UNKNOWN' && this.uploadForm?.pending && !this.uploadForm.pending.blocked &&
+          Date.now() < this.uploadForm.pending.replayUntil
+        wx.showModal({ title: '请核对上次提交', content: canReplay
+          ? '请先查看订单。若继续留在当前页面，可用原提交重试。'
+          : '请到订单列表核对上次提交结果，避免重复下单。', confirmText: '查看订单',
+          success: result => { if (result.confirm) wx.switchTab({ url: ROUTES.orders }) } })
+        return
+      }
       if (error && error.code === 'COUPON_UNAVAILABLE') {
         this.couponMode = 'auto'
         this.manualCouponId = ''

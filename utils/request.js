@@ -50,6 +50,7 @@ function isRetryableStatus(statusCode) {
 }
 
 function executeWithRetry(options, attempts, index) {
+  if (options.verifyContext) options.verifyContext()
   return wxRequest({
     url: buildUrl(options.url),
     method: String(options.method || 'GET').toUpperCase(),
@@ -77,7 +78,8 @@ function readRequestKey(options) {
     method,
     buildUrl(options.url),
     JSON.stringify(options.data && typeof options.data === 'object' ? options.data : {}),
-    String(headers.Authorization || '')
+    String(headers.Authorization || ''),
+    options.skipAuth ? '' : accountRevision()
   ].join('|')
 }
 
@@ -119,9 +121,20 @@ function waitForAuthentication(options, appOverride) {
   return Promise.resolve(authentication).catch(() => null).then(() => source)
 }
 
+function accountRevision() {
+  try { return require('./store').getAccountRevision?.() } catch (_) { return undefined }
+}
+
+function contextChanged() {
+  const error = new Error('账号或校区已变更，请重新操作')
+  error.code = 'REQUEST_CONTEXT_CHANGED'
+  return error
+}
+
 function request(rawOptions) {
   const source = rawOptions && typeof rawOptions === 'object' ? rawOptions : {}
   const cacheKey = source.cacheKey
+  let verifyContext = source.checkContext
   if (!network.isOnline()) {
     const cached = cacheKey ? storage.get(cacheKey, { allowExpired: true }) : null
     if (cached != null) {
@@ -136,15 +149,25 @@ function request(rawOptions) {
   if (initial.showLoading) showLoading(initial.loadingText)
 
   return waitForAuthentication(initial).then(options => applyInterceptors(options, requestInterceptors)).then(options => {
+    const authorization = String(options.header?.Authorization || '')
+    const revision = accountRevision()
+    verifyContext = () => {
+      if (!options.skipAuth && (accountRevision() !== revision ||
+        (authorization && `Bearer ${session.getAccessToken()}` !== authorization))) throw contextChanged()
+      if (typeof options.checkContext === 'function') options.checkContext()
+    }
+    verifyContext()
     const attempts = isIdempotent(options) ? Math.max(0, Number(options.retry) || 0) : 0
-    return executeRequest(options, attempts).then(response => ({ response, options }))
+    return executeRequest({ ...options, verifyContext }, attempts).then(response => ({ response, options }))
   }).then(({ response, options }) => {
     if (!response || response.statusCode < 200 || response.statusCode >= 300) throw createHttpError(response)
     return applyInterceptors(response.data, responseInterceptors).then(data => validatePayload(data, options))
   }).then(data => {
+    if (typeof verifyContext === 'function') verifyContext()
     if (cacheKey) storage.set(cacheKey, data, { level: source.cacheLevel || 'list', ttl: source.cacheTtl })
     return data
   }).catch(error => {
+    if (typeof verifyContext === 'function') verifyContext()
     if (Number(error && error.statusCode) === 401 && !source.skipAuth) {
       session.clearAccessSession()
       try { require('./store').clearAccountData() } catch (_) {}

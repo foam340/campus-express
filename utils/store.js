@@ -1,5 +1,6 @@
 const state = require('./state')
 const preload = require('./preload')
+const orderApi = require('./order-api')
 const { DEFAULT_SETTINGS } = require('../config/business')
 const { getRiderProgress } = require('./rider-level')
 const { SHIPAI_STATIONS } = require('../config/constants')
@@ -11,6 +12,7 @@ let cachedUser
 let cachedOrders
 let cachedSettings
 let cachedRegistrationComplete
+let accountRevision = 0
 const MIGRATED_SETTING_KEYS = [
   'pricingVersion',
   'openTime',
@@ -125,6 +127,7 @@ function setUser(user) {
   const normalized = normalizeUser(user)
   const current = typeof cachedUser === 'undefined' ? getUser() : cachedUser
   if (sameValue(current, normalized)) return normalized
+  if (String(current?.id || '') !== String(normalized?.id || '') || current?.campus !== normalized?.campus) invalidateAccountContext()
   wx.setStorageSync('campus_user', normalized || '')
   cachedUser = normalized
   state.setState({ user: normalized })
@@ -205,16 +208,33 @@ function setSettings(settings, campus) {
   return normalized
 }
 
+function getAccountRevision() { return accountRevision }
+function getAccountContext() {
+  const user = getUser()
+  return JSON.stringify([accountRevision, user?.id || '', user?.campus || 'nanhai'])
+}
+function clearPrivateOrderCache() {
+  cachedOrders = []
+  for (const key of ['campus_orders', 'cache_v1:remote_my_orders', 'cache_v1:remote_home_overview']) {
+    try { wx.removeStorageSync(key) } catch (_) {}
+  }
+}
+function invalidateAccountContext() {
+  accountRevision += 1
+  clearPrivateOrderCache()
+  orderApi.resetUploadSessions()
+}
+
 function clearAccountData() {
   try {
     wx.removeStorageSync('campus_user')
-    wx.removeStorageSync('campus_orders')
   } catch (error) {}
   cachedUser = null
   cachedOrders = []
   cachedRegistrationComplete = false
   cachedSettings = undefined   // 登出后重置设置缓存：换账号/换校区后按新 campus 重新读，避免串味
   state.setState({ user: null })
+  invalidateAccountContext()
 }
 
-module.exports = { ensureDemoData, getUser, setUser, isRegistrationComplete, completeRegistration, getOrders, saveOrders, getOrder, getSettings, setSettings, clearAccountData }
+module.exports = { ensureDemoData, getUser, setUser, isRegistrationComplete, completeRegistration, getOrders, saveOrders, getOrder, getSettings, setSettings, clearAccountData, getAccountRevision, getAccountContext }

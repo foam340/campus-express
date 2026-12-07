@@ -32,7 +32,8 @@ function seedState() {
     riders: [
       { id:'R1001', name:'张同学', phone:'19900000011', studentId:'DEMO-STUDENT-03', status:'approved', activeOrders:1, validOvertimes:0, historyOvertimes:1, availableBalance:26.5, frozenBalance:12.5, experiencePoints:360, riderLevel:3, riderLevelName:'进阶骑手', maxActiveOrders:5 },
       { id:'R1002', name:'小林', phone:'19900000001', studentId:'DEMO-STUDENT-04', status:'approved', activeOrders:1, validOvertimes:2, historyOvertimes:3, availableBalance:18.5, frozenBalance:8, experiencePoints:120, riderLevel:2, riderLevelName:'熟练骑手', maxActiveOrders:4 },
-      { id:'R1003', name:'黄同学', phone:'19900000012', studentId:'DEMO-STUDENT-05', status:'suspended', activeOrders:0, validOvertimes:3, historyOvertimes:4, availableBalance:7, frozenBalance:3, experiencePoints:40, riderLevel:1, riderLevelName:'新手骑手', maxActiveOrders:3 }
+      { id:'R1003', name:'黄同学', phone:'19900000012', studentId:'DEMO-STUDENT-05', status:'suspended', activeOrders:0, validOvertimes:3, historyOvertimes:4, availableBalance:7, frozenBalance:3, experiencePoints:40, riderLevel:1, riderLevelName:'新手骑手', maxActiveOrders:3 },
+      { id:'R0901', name:'张同学', phone:'19900000011', studentId:'DEMO-STUDENT-03', status:'suspended', legacyRetired:true, activeOrders:0, riderLevel:1, riderLevelName:'新手骑手', maxActiveOrders:3 }
     ],
     afterSales: [
       { id:'AS20260714001', orderId:'KD20260713000013', userName:'赵同学', riderName:'黄同学', userPhone:'19900000013', riderPhone:'19900000012', type:'未收到快递', description:'用户反馈未收到快递，等待客服核实。', reporterRiderName:'', itemValue:86, claimAmount:86, status:'open', createdAtMs:now-2*3600000 },

@@ -33,7 +33,7 @@ async function visit({ direct = true, enabled = true, campus, staleCampus, authU
       calls.push(['settings', id]); if (unavailable) throw new Error('offline')
       return { newAppGuestBrowse: enabled, serviceStatus: closed ? 'closed' : 'open', itemPricing: { small: { campus: 1.25 } } }
     },
-    getHomeOverview: async () => { calls.push(['private-home', user?.campus]); return { orders: [], settings: store.getSettings(), coupons: [] } }
+    getHomeOverview: async () => { calls.push(['private-home', user?.campus]); return { orders: [], settings: { serviceStatus: closed ? 'closed' : 'open', itemPricing: { small: { campus: 1.25 } } }, coupons: [] } }
   }
   const wx = Object.fromEntries(['reLaunch', 'switchTab', 'navigateTo', 'showModal'].map(k => [k, args => routes.push([k, args.url || args.title])]))
   wx.getStorageSync = () => 0
@@ -67,7 +67,7 @@ async function visit({ direct = true, enabled = true, campus, staleCampus, authU
     '../../../config/constants': constants, '../../../utils/mode': { getMode: () => mode, setMode: next => { mode = next } }, '../../../config/index': build
   })
   app.onLaunch(); app.onShow(); home.onShow()
-  await (app.entryReady || app.authReady); await flush(); await home.homeRefreshTask; await flush(); app.onHide()
+  await (app.entryReady || app.authReady); await flush(); await home.homeRefreshTask?.promise; await flush(); app.onHide()
   return { calls, routes, home, user, advance, restoreSettings: () => { unavailable = false } }
 }
 
@@ -105,7 +105,8 @@ async function main() {
     const old = await visit({ campus, staleCampus: 'nanhai' })
     assert.equal(old.user.campus, campus)
     assert.equal(old.home.data.guest, false)
-    assert.deepEqual(old.calls, [['bootstrap', null], ['settings', campus], ['private-home', campus]])
+    // P1：已注册用户不再先串行读 /mini/settings，设置随 /mini/home 一起刷新。
+    assert.deepEqual(old.calls, [['bootstrap', null], ['private-home', campus]])
     assert.deepEqual(old.routes, [])
   }
   const rider = await visit({ campus: 'shipai', rider: true })

@@ -80,6 +80,7 @@ function harness(existingUser, direct = false, linkedAuth) {
   const actual = ['http', 'validation', 'business-rules', 'campus-config', 'item-pricing', 'order-privacy', 'rider-level']
   load('server/src/routes/mini.js', {
     express: { Router: () => router }, crypto: require('node:crypto'), 'express-rate-limit': () => () => {},
+    '../config': { newAppOnlyRiderAcceptCampuses: [] },
     '../db': { pool: connection, transaction: callback => callback(connection) },
     '../wechat': { code2Session: async (code, appId) => {
       if (linkedAuth) return linkedAuth.identities[code]

@@ -23,8 +23,8 @@
       <view class="hero-kicker">CAMPUS EXPRESS</view>
       <view class="hero-title">快递代拿</view>
       <view class="hero-sub">你有快递，我来跑腿</view>
-      <view class="hero-action {{entryPending && entryHint ? 'hero-action-pending' : ''}}" aria-disabled="{{entryPending}}">
-        {{serviceClosed ? '暂停服务' : entryUnavailable ? '重新连接' : entryPending && entryHint ? '正在连接' : '现在下单'}}<text wx:if="{{!serviceClosed}}" class="{{entryPending && entryHint ? 'hero-arrow-pending' : ''}}">→</text>
+      <view class="hero-action {{(entryPending && entryHint || settingsPending && settingsHint) ? 'hero-action-pending' : ''}}" aria-disabled="{{entryPending || settingsPending}}">
+        {{serviceClosed ? '暂停服务' : (entryUnavailable || settingsUnavailable) ? '重新连接' : (entryPending && entryHint || settingsPending && settingsHint) ? '正在连接' : '现在下单'}}<text wx:if="{{!serviceClosed}}" class="{{(entryPending && entryHint || settingsPending && settingsHint) ? 'hero-arrow-pending' : ''}}">→</text>
       </view>
     </view>
     <!-- 右上角纸箱贴纸：新设计元素，纯装饰，随整卡一起响应 goCreate -->
@@ -37,7 +37,7 @@
       <view class="hero-kicker">FOOD DELIVERY</view>
       <view class="hero-title">外卖代取</view>
       <view class="hero-sub">饭到门口，人不下床</view>
-      <view class="hero-action">现在下单<text>→</text></view>
+      <view class="hero-action" aria-disabled="{{settingsPending}}">{{serviceClosed ? '暂停服务' : settingsUnavailable ? '重新连接' : settingsPending && settingsHint ? '正在连接' : '现在下单'}}<text wx:if="{{!serviceClosed}}">→</text></view>
     </view>
     <view class="hero-box">🍜</view>
   </view>

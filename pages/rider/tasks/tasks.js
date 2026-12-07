@@ -43,6 +43,16 @@ createPage({
     this.refresh()
   },
   refresh(options = {}) {
+    const context = store.getAccountContext()
+    if (this.listContext !== context) {
+      this.listContext = context
+      this.refreshTask = null
+      this.tasksRefreshedAt = 0
+      this.currentPage = 1
+      this.allTasks = null
+    }
+    const current = () => !this.__pageUnloaded && store.getAccountContext() === context
+
     if (this.refreshTask) return this.refreshTask
     const resetPage = options.resetPage === true || !this.currentPage
     if (!Array.isArray(this.allTasks)) {
@@ -51,7 +61,8 @@ createPage({
       this.renderPage()
     }
     if (options.force !== true && this.tasksRefreshedAt && Date.now() - this.tasksRefreshedAt < TASKS_FRESH_MS) return Promise.resolve()
-    this.refreshTask = orderApi.listRiderTasks().then(result => {
+    const task = orderApi.listRiderTasks().then(result => {
+      if (!current()) return
       const items = result.items || []
       this.allTasks = items
       const activeCount = items.filter(item => ['accepted','picked','delivering'].includes(item.status)).length
@@ -68,10 +79,11 @@ createPage({
       if (resetPage) this.currentPage = 1
       this.tasksRefreshedAt = Date.now()
       this.renderPage()
-    }).catch(error => wx.showToast({ title:String(error && error.message || '任务加载失败').slice(0,20), icon:'none' })).finally(() => {
-      this.refreshTask = null
+    }).catch(error => { if (current()) wx.showToast({ title:String(error && error.message || '任务加载失败').slice(0,20), icon:'none' }) }).finally(() => {
+      if (this.refreshTask === task) this.refreshTask = null
     })
-    return this.refreshTask
+    this.refreshTask = task
+    return task
   },
   renderPage() {
     const result = paginate(this.allTasks, this.currentPage, 20)

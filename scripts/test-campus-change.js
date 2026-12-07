@@ -202,6 +202,7 @@ async function testStaleRoutes() {
       if (name === 'express') return { Router: () => router }
       if (name === 'crypto') return require('crypto')
       if (name === 'express-rate-limit') return () => noop
+      if (name === '../config') return { newAppOnlyRiderAcceptCampuses: [] }
       if (name === '../db') return { pool: connection, transaction: handler => handler(connection) }
       if (name === '../idempotency') return { requireMiniIdempotency: noop, sendIdempotent: () => {} }
       if (name === '../mini-auth') return { authenticateMini: noop, verifyToken: () => ({ sub: 'test-identity' }) }

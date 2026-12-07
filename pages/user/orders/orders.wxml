@@ -7,6 +7,7 @@
   <view class="login-gate-btn" bindtap="goLogin">去登录</view>
 </view>
 <view wx:else class="page orders-page">
+  <view wx:if="{{pendingPickupReview}}" class="login-gate-btn" bindtap="reviewPendingPickup">{{pickupReviewReady ? '确认已核对订单' : '刷新并核对上次提交'}}</view>
   <scroll-view scroll-x enhanced show-scrollbar="{{false}}" class="filters">
     <view class="filter-row">
       <view class="filter {{filter==='all'?'active':''}}" data-value="all" bindtap="setFilter">全部</view>

@@ -17,14 +17,15 @@ function load(file, dependencies, globals = {}) {
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const uploadId = 'delivery-fixture-0001'
+const newAppId = 'wx000000000000ff01'
 
-function backend(orderType = 'express', campus = 'nanhai') {
+function backend(orderType = 'express', campus = 'nanhai', restrictedCampuses = []) {
   const routes = new Map(), statements = [], keys = new Map()
   const state = {
     order: { id: 'DELIVERY-FIXTURE', user_id: 99, rider_id: 2, campus, order_type: orderType,
       status: 'accepted', building: '1', room: '101', original_price: 5, paid_amount: 4,
       rider_income: 4.5, accepted_at: '2026-11-20 10:00:00', deadline_at: '2026-11-20 15:00:00' },
-    uploads: [{ id: uploadId, user_id: 1, kind: 'delivery', status: 'uploaded' }], attachments: []
+    uploads: [{ id: uploadId, user_id: 1, kind: 'delivery', status: 'uploaded' }], attachments: [], transfers: []
   }
   const db = { async execute(sql, values = []) {
     statements.push({ sql, values })
@@ -39,18 +40,47 @@ function backend(orderType = 'express', campus = 'nanhai') {
       Object.assign(row, { response_status: values[0], response_body: values[1] })
       return [{ affectedRows: 1 }]
     }
-    if (sql.includes('FROM orders o') && sql.includes('WHERE o.id = ?')) {
+    if (sql.includes('FROM platform_settings WHERE campus = ?') && sql.includes('service_status')) {
+      return [[{ service_status: 'open' }]]
+    }
+    if (sql.includes('SELECT COUNT(*) AS total FROM orders WHERE rider_id = ?')) {
+      return [[{ total: Number(state.order?.rider_id === values[0] && ['accepted', 'picked', 'delivering'].includes(state.order.status)) }]]
+    }
+    if (sql.includes('COUNT(*) AS total FROM order_transfers')) return [[{ total: state.transfers.filter(riderId => riderId === values[0]).length }]]
+    if (sql.includes("WHERE o.status = 'waiting'")) {
+      return [[state.order].filter(order => order.status === 'waiting' && order.campus === values[1])
+        .map(order => ({ ...order, recently_transferred: state.transfers.includes(values[0]) }))]
+    }
+    if (sql.includes('WHERE o.rider_id = ? AND o.status IN')) {
+      return [[state.order].filter(order => order.rider_id === values[0] && ['accepted', 'picked', 'delivering', 'delivered'].includes(order.status))]
+    }
+    if (sql.includes("WHERE status = 'unpaid'") || sql.includes('rider_experience_events') ||
+        sql.includes('UPDATE riders r') || sql.includes("WHERE status = 'completed'") ||
+        sql.includes("SET status = 'completed'") || sql.includes('UPDATE orders o')) return [[]]
+    if (sql.startsWith('SELECT o.*, EXISTS(')) {
+      return [[state.order].filter(order => order?.id === values[1])
+        .map(order => ({ ...order, recently_transferred: state.transfers.includes(values[0]) }))]
+    }
+    if (sql.includes('SELECT * FROM orders WHERE id = ?') || (sql.includes('FROM orders o') && sql.includes('WHERE o.id = ?'))) {
       return [[state.order].filter(order => order && order.id === values[0]).map(order => ({ ...order }))]
     }
     if (sql.includes('FROM riders') && sql.includes('WHERE user_id = ?')) {
-      return [values[0] === 1 ? [{ id: 2, status: 'approved', campus }] : []]
+      const id = { 1: 2, 4: 5 }[values[0]]
+      return [id ? [{ id, status: 'approved', campus }] : []]
     }
     if (sql.includes('SELECT id FROM order_uploads')) {
       assert.match(sql, /FOR UPDATE/)
       return [state.uploads.filter(item => item.user_id === values[0] && item.kind === 'delivery'
         && item.status === 'uploaded' && values.slice(1).includes(item.id))]
     }
-    if (sql.includes('UPDATE order_uploads')) {
+    if (sql.includes('INSERT INTO order_transfers')) {
+      assert.equal(state.order.rider_id, values[1])
+      state.transfers.push(values[1])
+    } else if (sql.includes("UPDATE orders SET rider_id = NULL, status = 'waiting'")) {
+      Object.assign(state.order, { status: 'waiting', rider_id: null })
+    } else if (sql.includes("UPDATE orders SET rider_id = ?, status = 'accepted'")) {
+      Object.assign(state.order, { status: 'accepted', rider_id: values[0] })
+    } else if (sql.includes('UPDATE order_uploads')) {
       state.uploads.find(item => item.id === values[0]).status = 'attached'
     } else if (sql.includes('INSERT INTO order_attachments')) {
       if (state.failAttachment) throw new Error('Fixture attachment failure')
@@ -80,28 +110,34 @@ function backend(orderType = 'express', campus = 'nanhai') {
   const actual = ['http', 'validation', 'business-rules', 'campus-config', 'item-pricing', 'order-privacy', 'rider-level', 'food-config', 'food-pricing']
   load('server/src/routes/mini.js', {
     express: { Router: () => router }, crypto: require('node:crypto'), 'express-rate-limit': () => () => {},
+    '../config': { wechatNewAppId: newAppId, newAppOnlyRiderAcceptCampuses: restrictedCampuses },
     '../db': { pool: db, transaction }, '../idempotency': idempotency,
     '../mini-auth': { authenticateMini: (request, response, next) => next() },
     ...Object.fromEntries(actual.map(name => ['../' + name, require('../server/src/' + name)])),
-    '../wechat': {}, '../audit': {}, '../campus-change': {}, '../uploads': {}, '../thumbnail': {},
-    '../payment-refunds': {}, '../urgent-alert-queue': {}, '../rider-notify': {}
+    '../wechat': {}, '../audit': {},
+    '../campus-change': { lockCampusUser: async (_, id) => ({ id, campus, building: state.order.building, wechat_app_id: id === 4 ? newAppId : '' }) },
+    '../uploads': {}, '../thumbnail': {}, '../payment-refunds': {},
+    '../urgent-alert-queue': { requeueUrgentOrderAlert() {}, skipUrgentOrderAlert() {} },
+    '../rider-notify': { requeueNewOrderRiderEmail() {}, skipNewOrderRiderEmail() {} }
   })
-  function invoke(action, deliveryUploadIds = [], userId = 1, key = '') {
+  function invokeRoute(route, { method = 'POST', body = {}, userId = 1, key = '', miniAppId = '' } = {}) {
     return new Promise((resolve, reject) => {
-      const route = '/rider/orders/:id/status'
-      const request = { params: { id: 'DELIVERY-FIXTURE' }, body: { action, deliveryUploadIds },
-        miniUser: { id: userId }, method: 'POST', baseUrl: '/mini', path: '/rider/orders/DELIVERY-FIXTURE/status',
+      const request = { params: { id: 'DELIVERY-FIXTURE' }, body, miniAppId,
+        miniUser: { id: userId, campus, building: state.order?.building, wechat_app_id: '' }, method, baseUrl: '/mini', path: route.replace(':id', 'DELIVERY-FIXTURE'),
         get: name => name === 'Idempotency-Key' ? key : '' }
       let status = 200, index = 0
       const response = { status(value) { status = value; return this }, json(body) { resolve({ status, ...body }) } }
       const next = error => {
         if (error) return reject(error)
-        try { routes.get('post:' + route)[index++](request, response, next) } catch (failure) { reject(failure) }
+        try { routes.get(method.toLowerCase() + ':' + route)[index++](request, response, next) } catch (failure) { reject(failure) }
       }
       next()
     })
   }
-  return { state, statements, invoke }
+  function invoke(action, deliveryUploadIds = [], userId = 1, key = '') {
+    return invokeRoute('/rider/orders/:id/status', { body: { action, deliveryUploadIds }, userId, key })
+  }
+  return { state, statements, invoke, invokeRoute }
 }
 
 async function testRoutes() {
@@ -122,7 +158,7 @@ async function testRoutes() {
     await fresh.invoke('delivered', [uploadId], 1, 'delivery-fixture')
     assert.equal(fresh.state.attachments.length, 1, 'Delivery replay must not attach a second photo')
 
-    const legacy = backend(type, campus)
+    const legacy = backend(type, campus, [campus])
     for (const action of ['picked', 'delivering', 'delivered']) {
       const result = await legacy.invoke(action, action === 'delivered' ? [uploadId] : [])
       assert.equal(result.data.order.status, action, 'Old clients retain each original transition')
@@ -175,6 +211,39 @@ async function testRoutes() {
   assert(concurrent.statements.some(item => item.sql.includes('WHERE o.id = ? FOR UPDATE')), 'Transition must lock the order')
 }
 
+async function testLegacyAcceptRestriction() {
+  const hall = '/rider/hall', tasks = '/rider/tasks'
+  const accept = '/rider/orders/:id/accept', transfer = '/rider/orders/:id/transfer'
+  const blocked = 'LEGACY_RIDER_ACCEPT_DISABLED'
+  for (const type of ['express', 'food']) {
+    const h = backend(type, 'nanhai', ['nanhai'])
+    const listed = await h.invokeRoute(tasks, { method: 'GET' })
+    assert.equal(listed.data.items[0].status, 'accepted')
+    const moved = await h.invokeRoute(transfer)
+    assert.equal(moved.data.order.status, 'waiting')
+    assert.equal(h.state.order.rider_id, null)
+    const waiting = await h.invokeRoute(hall, { method: 'GET' })
+    assert.equal(waiting.data.items[0].blocked, true)
+    assert.equal(waiting.data.items[0].blockCode, blocked)
+    await assert.rejects(h.invokeRoute(accept, { body: { appId: newAppId } }), error => error.status === 403 && error.code === blocked)
+    assert.equal(h.state.order.status, 'waiting')
+    assert.equal(h.state.order.rider_id, null)
+    // A new session linked to the old user gets the normal rule, including transfer cooldown.
+    await assert.rejects(h.invokeRoute(accept, { miniAppId: newAppId }), error => error.code === 'CANNOT_RECLAIM_TRANSFERRED_ORDER')
+    const newHall = await h.invokeRoute(hall, { method: 'GET', miniAppId: newAppId, userId: 4 })
+    assert.equal(newHall.data.items[0].blocked, false)
+    const accepted = await h.invokeRoute(accept, { miniAppId: newAppId, userId: 4 })
+    assert.equal(accepted.data.order.status, 'accepted')
+    assert.equal(h.state.order.rider_id, 5)
+  }
+  for (const [campus, restrictedCampuses] of [['nanhai', []], ['shipai', ['nanhai']], ['gqg', ['nanhai']]]) {
+    const h = backend('express', campus, restrictedCampuses)
+    Object.assign(h.state.order, { status: 'waiting', rider_id: null })
+    const accepted = await h.invokeRoute(accept)
+    assert.equal(accepted.data.order.status, 'accepted')
+  }
+}
+
 function client({ wechatDirectPay, status = 'accepted', orderType = 'express', update } = {}) {
   let definition, cached = [], refreshes = 0
   const calls = [], messages = []
@@ -185,7 +254,7 @@ function client({ wechatDirectPay, status = 'accepted', orderType = 'express', u
     '../../../config/constants': { ROUTES: {} },
     '../../../config/index': { wechatDirectPay },
     '../../../utils/xorpay-cashier': require('../utils/xorpay-cashier'),
-    '../../../utils/order-api': { updateRiderStatus(id, action, images) {
+    '../../../utils/order-api': { UPLOAD_SCOPES: { delivery: 'delivery' }, openUploadSession: () => ({}), closeUploadSession() {}, updateRiderStatus(id, action, images) {
       calls.push({ id, action, images })
       return update ? update(action) : Promise.resolve({ id, status: action === 'pickup_and_start' ? 'delivering' : action, orderType })
     } }
@@ -266,7 +335,11 @@ async function testClient() {
   const apiCalls = []
   const api = load('utils/order-api.js', {
     './request': { request: async options => { apiCalls.push(options); return { order: { status: 'delivering' } } } },
-    './upload': { uploadDeliveryFiles: () => { throw new Error('Pickup must not upload delivery images') } },
+    './upload': {
+      UPLOAD_SCOPES: { pickup: 'pickup', delivery: 'delivery' },
+      createUploadSession: () => { throw new Error('Pickup must not upload delivery images') },
+      dropUploadSession() {}, resetUploadSessions() {}
+    },
     '../config/index': {}, '../config/constants': {}
   })
   await api.updateRiderStatus('DELIVERY-FIXTURE', 'pickup_and_start')
@@ -277,8 +350,9 @@ async function testClient() {
 
 async function main() {
   await testRoutes()
+  await testLegacyAcceptRestriction()
   await testClient()
   await tick()
-  console.log('Rider delivery flow checks passed: atomic pickup, old client compatibility, photos, permissions, replay, and concurrent requests.')
+  console.log('Rider delivery flow checks passed: atomic pickup, old client compatibility, photos, permissions, replay, concurrent requests, and per-campus legacy acceptance.')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

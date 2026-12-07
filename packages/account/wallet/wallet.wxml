@@ -8,7 +8,13 @@
     <view class="balance-meta"><view><text>¥{{balance.pending}}</text><text>观察期金额</text></view><view class="meta-line"></view><view><text>{{balance.withdrawLeft}}/5</text><text>本月剩余提现</text></view></view>
       <view class="withdraw" bindtap="withdraw">申请提现</view>
     </view>
-    <view class="observe-tip"><view class="tip-icon">i</view><text>订单完成后经过24小时售后观察期，收入才会进入可提现余额。</text></view>
+    <view class="card withdrawal-rules">
+      <view class="section-title withdrawal-rules-title">提现规则</view>
+      <view class="withdrawal-rule"><text>可提现额度</text><text>单次全额提取当前可提现余额，最低 ¥0.01。观察期内的收入暂不可提现。</text></view>
+      <view class="withdrawal-rule"><text>申请次数</text><text>按北京时间，每个自然月最多申请 5 次，不另设每日次数上限。</text></view>
+      <view class="withdrawal-rule"><text>申请时间</text><text>全天可提交申请，提交时不扣减余额。</text></view>
+      <view class="withdrawal-rule"><text>到账时间</text><text>财务核对后人工打款至微信账户，非实时到账。具体时间以财务处理和实际到账为准。</text></view>
+    </view>
     <view class="section-title record-title">收支明细</view>
     <view class="card record-card">
       <view wx:for="{{records}}" wx:key="id" class="record-row">

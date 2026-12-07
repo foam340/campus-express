@@ -2,6 +2,7 @@ const express = require('express')
 const crypto = require('crypto')
 const rateLimit = require('express-rate-limit')
 const { pool, transaction } = require('../db')
+const config = require('../config')
 const { asyncRoute, HttpError, ok } = require('../http')
 const { requireMiniIdempotency, sendIdempotent } = require('../idempotency')
 const validate = require('../validation')
@@ -1232,11 +1233,21 @@ async function currentRider(executor, userId, lock = false) {
   return rows[0] || null
 }
 
+const legacyRiderAcceptBlock = Object.freeze({
+  blocked: true, reason: '旧版已停止接单，请前往新版小程序接单', code: 'LEGACY_RIDER_ACCEPT_DISABLED'
+})
+
+function isLegacyRiderAcceptDisabled(request, riderCampus) {
+  // Use the verified session's app, not the rider's account namespace (which can be linked across apps).
+  return config.newAppOnlyRiderAcceptCampuses.includes(riderCampus) && request.miniAppId !== config.wechatNewAppId
+}
+
 router.get('/rider/hall', authenticateMini, asyncRoute(async (request, response) => {
   await reconcileOrderLifecycle()
   const rider = await currentRider(pool, request.miniUser.id)
   if (!rider) throw new HttpError(403, '骑手资格未通过审核', 'RIDER_NOT_APPROVED')
   const riderCampus = normalizeCampusLenient(rider.campus)
+  const legacyAcceptDisabled = isLegacyRiderAcceptDisabled(request, riderCampus)
   const [[count], [rows]] = await Promise.all([
     pool.execute("SELECT COUNT(*) AS total FROM orders WHERE rider_id = ? AND status IN ('accepted','picked','delivering')", [rider.id]),
     // 大厅只显示骑手本校区、已支付（含0元）的 waiting 单；自己发布的/刚转出的单也返回，但会带 blocked 标记由前端置灰。
@@ -1266,7 +1277,7 @@ router.get('/rider/hall', authenticateMini, asyncRoute(async (request, response)
     // 可接性由后端统一判定（与 accept 一致），blocked 的单由前端置灰展示（含不可接原因），而非隐藏。
     items: rows.map(row => {
       const item = mapOrder(row)
-      const grab = evaluateOrderGrab(riderCtx, row)
+      const grab = legacyAcceptDisabled ? legacyRiderAcceptBlock : evaluateOrderGrab(riderCtx, row)
       item.blocked = grab.blocked
       item.blockReason = grab.reason
       item.blockCode = grab.code
@@ -1283,6 +1294,10 @@ router.post('/rider/orders/:id/accept', authenticateMini, requireMiniIdempotency
     request.miniUser = await lockCampusUser(connection, request.miniUser.id, request.miniUser.campus)
     const rider = await currentRider(connection, request.miniUser.id, true)
     if (!rider) throw new HttpError(403, '骑手资格未通过审核', 'RIDER_NOT_APPROVED')
+    const riderCampus = normalizeCampusLenient(rider.campus)
+    if (isLegacyRiderAcceptDisabled(request, riderCampus)) {
+      throw new HttpError(403, legacyRiderAcceptBlock.reason, legacyRiderAcceptBlock.code)
+    }
     const [activeRows] = await connection.execute("SELECT COUNT(*) AS total FROM orders WHERE rider_id = ? AND status IN ('accepted','picked','delivering')", [rider.id])
     const activeCount = Number(activeRows[0].total) || 0
     const progress = getRiderProgress(rider.experience_points, activeCount)
@@ -1301,7 +1316,7 @@ router.post('/rider/orders/:id/accept', authenticateMini, requireMiniIdempotency
     )
     const target = orders[0]
     if (!target || target.status !== 'waiting') throw new HttpError(409, '订单已被其他骑手接走', 'ORDER_UNAVAILABLE')
-    if (normalizeCampusLenient(target.campus) !== normalizeCampusLenient(rider.campus)) throw new HttpError(409, '不能接其他校区的订单', 'ORDER_CAMPUS_MISMATCH')
+    if (normalizeCampusLenient(target.campus) !== riderCampus) throw new HttpError(409, '不能接其他校区的订单', 'ORDER_CAMPUS_MISMATCH')
     // 可接性统一判定（与大厅观感同一份规则）：自己发的/刚转出/石牌非本栋/南海异性送上楼/未支付
     const grab = evaluateOrderGrab(
       { userId: request.miniUser.id, building: request.miniUser.building, gender: rider.gender },
