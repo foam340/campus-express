@@ -19,10 +19,9 @@
   </view>
 
   <view class="intro-block">
-    <view class="intro-kicker">FOOD DELIVERY · 华师南海</view>
-    <view class="intro-title">外卖代取</view>
-    <view class="intro-subtitle">外卖已到取餐点，骑手帮你送到宿舍门口</view>
-    <view class="intro-meta">{{deliveryText}}</view>
+    <view class="intro-kicker">下单提示</view>
+    <view class="intro-title">外卖到取餐点后再下单</view>
+    <view class="intro-subtitle">{{deliveryText}}</view>
   </view>
 
   <!-- 1 取餐信息 -->
@@ -31,25 +30,28 @@
   </view>
   <view class="order-card">
     <view class="field-title no-top"><text>在哪个取餐点取？</text></view>
+    <view class="delivery-hint">下方为送到普通楼栋楼下的基础价</view>
     <view class="segment-grid two-column pickup-grid">
       <view wx:for="{{pickupPoints}}" wx:key="value" class="segment pickup-segment {{item.outside ? 'pickup-outside' : ''}} {{pickup===item.value ? 'selected' : ''}}" data-value="{{item.value}}" hover-class="tap-soft" bindtap="selectPickup">
         <view>{{item.label}}</view>
-        <text>{{item.areaText}} · ¥{{item.feeText}}</text>
+        <text wx:if="{{item.value==='dorm_downstairs'}}">仅送到门口 · ¥{{doorOptionFeeText}}</text>
+        <text wx:else>{{item.areaText}} · ¥{{item.feeText}}</text>
       </view>
     </view>
     <view wx:if="{{pickup==='dorm_downstairs'}}" class="pickup-location">取餐位置：{{pickupLocation || '该楼栋暂未配置楼下取餐位置'}}</view>
 
     <view class="upload-unit">
       <view class="field-title"><view class="field-title-label"><text>取餐凭证截图</text><text class="field-required">必填</text></view></view>
-      <view class="privacy-hint">外卖订单 / 取餐码截图仅用于本次取餐核验，不对外展示</view>
-      <view wx:if="{{!pickupImage}}" class="single-upload" hover-class="tap-soft" bindtap="choosePickupImage">
-        <view class="upload-plus">＋</view>
-        <view class="upload-copy"><view>上传取餐凭证</view><text>取餐码、柜号或订单页要清晰</text></view>
+      <view class="privacy-hint">同一取餐点的多份外卖可合单代取，不额外收费。</view>
+      <view class="privacy-hint">每单最多上传 {{maxPickupImages}} 张，截图仅用于取餐核验。</view>
+      <view wx:for="{{pickupImages}}" wx:key="*this" class="image-line">
+        <view class="image-thumb"><image class="item-image" src="{{item}}" mode="aspectFill" data-index="{{index}}" bindtap="previewPickupImage" /></view>
+        <view class="image-copy"><view>取餐凭证 {{index + 1}}</view><text>点击图片可查看大图</text></view>
+        <view class="text-action danger-text" data-index="{{index}}" bindtap="clearPickupImage">移除</view>
       </view>
-      <view wx:else class="image-line">
-        <view class="image-thumb"><image class="item-image" src="{{pickupImage}}" mode="aspectFill" bindtap="previewPickupImage" /></view>
-        <view class="image-copy"><view>截图已添加</view><text>点击图片可查看大图</text></view>
-        <view class="text-action danger-text" bindtap="clearPickupImage">移除</view>
+      <view wx:if="{{pickupImages.length < maxPickupImages}}" class="single-upload" hover-class="tap-soft" bindtap="choosePickupImage">
+        <view class="upload-plus">＋</view>
+        <view class="upload-copy"><view>{{pickupImages.length ? '继续添加取餐凭证' : '上传取餐凭证'}}</view><text>取餐码、柜号或订单页要清晰（{{pickupImages.length}}/{{maxPickupImages}}）</text></view>
       </view>
     </view>
 
@@ -67,16 +69,27 @@
   <view class="order-card">
     <view class="address-line">
       <view class="address-icon">⌖</view>
-      <view class="address-copy"><view>送到 {{user.building}}{{user.room}}</view><text>{{user.name || '当前用户'}} · {{user.phone || '手机号未填写'}}</text></view>
+      <view class="address-copy"><view>送到 {{user.building}}{{noUpstairs ? '楼下' : user.room}}</view><text>{{user.name || '当前用户'}} · {{user.phone || '手机号未填写'}}</text></view>
       <view class="text-action" bindtap="editAddress">修改</view>
     </view>
     <view class="sub-divider"></view>
     <view class="field-title no-top"><text>送到哪里？</text></view>
-    <view class="delivery-fixed">送到宿舍门口</view>
-    <view class="delivery-hint">骑手送到宿舍门口，无需下楼</view>
+    <view class="delivery-options">
+      <view class="delivery-option {{!noUpstairs ? 'selected' : ''}}" data-mode="door" bindtap="selectDeliveryMode">
+        <text>送到宿舍门口</text><text class="delivery-option-fee">+¥{{doorOptionFeeText}}</text>
+      </view>
+      <view wx:if="{{pickup==='dorm_downstairs'}}" class="delivery-option disabled" aria-disabled="true">
+        <text>送到宿舍楼下</text><text class="delivery-option-fee">不可选</text>
+      </view>
+      <view wx:else class="delivery-option {{noUpstairs ? 'selected' : ''}}" data-mode="downstairs" bindtap="selectDeliveryMode">
+        <text>送到宿舍楼下</text><text class="delivery-option-fee">不加价</text>
+      </view>
+    </view>
+    <view wx:if="{{pickup==='dorm_downstairs'}}" class="delivery-hint">宿舍楼下取餐仅支持送到宿舍门口</view>
+    <view wx:elif="{{noUpstairs}}" class="delivery-hint">骑手送到宿舍楼下，请下楼取餐</view>
     <view class="sub-divider"></view>
     <view class="field-title no-top"><text>备注（选填）</text><text class="note-limit">最多100字</text></view>
-    <textarea class="order-note" maxlength="100" placeholder="例如：奶茶放凉了没关系，敲门即可" placeholder-class="order-note-placeholder" show-confirm-bar="{{false}}" bindinput="inputNote" />
+    <textarea class="order-note" maxlength="100" placeholder="{{noUpstairs ? '例如：请放在宿舍楼入口旁' : '例如：送到后请敲门'}}" placeholder-class="order-note-placeholder" show-confirm-bar="{{false}}" bindinput="inputNote" />
   </view>
 
   <!-- 3 费用明细 -->
@@ -86,6 +99,7 @@
   <view class="summary-card">
     <view class="summary-row"><text>取餐服务费</text><text>¥{{baseFeeText}}</text></view>
     <view wx:if="{{buildingFeeVisible}}" class="summary-row"><text>9栋附加费</text><text>+¥{{buildingFeeText}}</text></view>
+    <view wx:if="{{doorFeeVisible}}" class="summary-row"><text>送到宿舍门口</text><text>+¥{{doorOptionFeeText}}</text></view>
     <view wx:if="{{couponDiscountVisible}}" class="summary-row discount-row"><text>优惠券抵扣</text><text>-¥{{couponDiscountText}}</text></view>
     <view class="coupon-picker" hover-class="tap-soft" bindtap="openCouponSheet">
       <view><view>优惠券</view><text>{{selectedCouponName || '自动选择最优券'}}</text></view>

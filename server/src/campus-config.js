@@ -57,6 +57,7 @@ const CAMPUS_CONFIG = Object.freeze({
     scopeStations: Object.freeze([
       Object.freeze({ value: 'campus', title: '校内', label: '菜鸟驿站', priceScope: 'campus' }),
       Object.freeze({ value: 'campus_7', title: '校内', label: '7栋后门\n（多多买菜寄存点）', priceScope: 'campus' }),
+      Object.freeze({ value: 'campus_north_gate', title: '校内', label: '北门', priceScope: 'campus' }),
       Object.freeze({ value: 'off_campus', title: '校外', label: '国赛艺术村5号', priceScope: 'off_campus' })
     ]),
     buildingGender: NANHAI_BUILDING_GENDER, // 楼栋性别表；null = 不标性别
@@ -164,12 +165,6 @@ function stationLabel(campus, station) {
   return item ? item.label : ''
 }
 
-/** 某校区是否配置了驿站概念（有驿站列表即视为有）。 */
-function hasStations(campus) {
-  const cfg = getCampusConfig(campus)
-  return Boolean(cfg && cfg.stations && cfg.stations.length)
-}
-
 module.exports = {
   CAMPUSES,
   DEFAULT_CAMPUS,
@@ -179,6 +174,5 @@ module.exports = {
   normalizeCampusLenient,
   getCampusConfig,
   campusLabel,
-  stationLabel,
-  hasStations
+  stationLabel
 }

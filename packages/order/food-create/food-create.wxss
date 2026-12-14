@@ -17,23 +17,9 @@
 
 /* ---------- 引言 ---------- */
 .intro-block { padding:10rpx 6rpx 34rpx; }
-.intro-kicker { color:var(--color-warning); font-size:23rpx; font-weight:800; letter-spacing:.08em; }
+.intro-kicker { color:var(--color-primary-deep); font-size:23rpx; font-weight:800; letter-spacing:.08em; }
 .intro-title { margin-top:10rpx; color:var(--color-text); font-size:44rpx; font-weight:850; letter-spacing:-.04em; }
 .intro-subtitle { margin-top:12rpx; color:var(--color-text-2); font-size:25rpx; line-height:1.55; }
-.intro-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 10rpx;
-  margin-top: 18rpx;
-  padding: 12rpx 24rpx;
-  border-radius: 999rpx;
-  background: var(--color-warning);
-  border: 2rpx solid var(--color-warm);
-  color: #ffffff;
-  font-size: 25rpx;
-  font-weight: 800;
-  line-height: 1.3;
-}
 
 /* ---------- 区块标题 ---------- */
 .section-head { display:flex; align-items:center; justify-content:space-between; margin:4rpx 4rpx 18rpx; }
@@ -97,7 +83,12 @@
 .address-copy { flex:1; }
 .address-copy view { color:var(--color-text); font-size:24rpx; font-weight:800; }
 .address-copy text { display:block; margin-top:5rpx; color:var(--color-muted); font-size:19rpx; }
-.delivery-fixed { margin-top:15rpx; padding:20rpx; border:2rpx solid var(--color-ink); border-radius:20rpx; color:var(--color-primary-deep); background:var(--color-primary-soft); box-shadow:var(--shadow-sticker); font-size:24rpx; font-weight:800; text-align:center; }
+.delivery-options { display:flex; gap:14rpx; margin-top:15rpx; }
+.delivery-option { box-sizing:border-box; flex:1 1 0; min-width:0; min-height:78rpx; display:flex; align-items:center; justify-content:center; padding:10rpx 8rpx; border:2rpx solid var(--color-divider); border-radius:20rpx; color:var(--color-text-2); background:var(--color-surface-2); font-size:24rpx; font-weight:800; text-align:center; }
+.delivery-option.selected { border-color:var(--color-ink); color:var(--color-primary-deep); background:var(--color-primary-soft); box-shadow:var(--shadow-sticker); }
+.delivery-option-fee { margin-left:6rpx; color:var(--color-muted); font-size:19rpx; font-weight:600; white-space:nowrap; }
+.delivery-option.selected .delivery-option-fee { color:var(--color-primary-deep); }
+.delivery-option.disabled { opacity:.5; }
 .delivery-hint { margin-top:12rpx; color:var(--color-hint); font-size:21rpx; }
 .order-note { box-sizing:border-box; width:100%; height:128rpx; margin-top:14rpx; padding:18rpx 20rpx; border:2rpx solid var(--color-divider); border-radius:20rpx; color:var(--color-text); background:var(--color-surface-2); font-size:23rpx; line-height:1.5; }
 .order-note-placeholder { color:var(--color-hint); }

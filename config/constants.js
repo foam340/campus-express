@@ -70,6 +70,7 @@ const CAMPUS_CONFIG = Object.freeze({
     scopeStations: Object.freeze([
       Object.freeze({ value: 'campus', title: '校内', label: '菜鸟驿站', priceScope: 'campus' }),
       Object.freeze({ value: 'campus_7', title: '校内', label: '7栋后门\n（多多买菜寄存点）', priceScope: 'campus' }),
+      Object.freeze({ value: 'campus_north_gate', title: '校内', label: '北门', priceScope: 'campus' }),
       Object.freeze({ value: 'off_campus', title: '校外', label: '国赛艺术村5号', priceScope: 'off_campus' })
     ]),
     buildingGender: DORM_BUILDING_GENDER,

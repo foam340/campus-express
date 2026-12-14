@@ -1,5 +1,5 @@
 const { getCampusConfig } = require('./campus-config')
-const ITEM_SCOPES = Object.freeze(['campus', 'campus_7', 'off_campus'])
+const ITEM_SCOPES = Object.freeze(['campus', 'campus_7', 'campus_north_gate', 'off_campus'])
 const ITEM_SIZES = Object.freeze(['small', 'medium', 'large'])
 const ITEMIZED_PRICING_CURRENT_VERSION = 3
 const SOON_URGENCY_FEE = 2
@@ -25,8 +25,8 @@ function optionalSettingCents(settings, key, fallbackKey) {
 }
 
 function itemPriceKey(item) {
-  // campus_7（校内 7栋后门多多买菜寄存点）与校内同价，映射到 campus 价
-  const scope = item.scope === 'campus_7' ? 'campus' : item.scope
+  // 已校验的站点只有校内和校外两类计价。
+  const scope = item.scope === 'off_campus' ? 'off_campus' : 'campus'
   return `item_${item.size}_${scope}_price`
 }
 

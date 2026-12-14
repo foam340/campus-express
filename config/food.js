@@ -6,15 +6,18 @@
 const FOOD_OPEN_TIME = '08:00'
 const FOOD_CLOSE_TIME = '20:00'
 const FOOD_DELIVERY_MINUTES = 30
+const FOOD_MAX_PICKUP_IMAGES = 3
 const FOOD_BUILDING_9_FEE = 0.5
+const FOOD_DOOR_FEE = 0.5
 
-// 取餐点：value 为稳定标识；area inside/outside/dorm（dorm = 按收货楼栋映射）；fee 为每单基础费（元）。
+// 取餐点：value 为稳定标识；area inside/outside/dorm（dorm = 按收货楼栋映射）；fee 为取餐后送到普通楼栋楼下的每单基础费（元）。
 const FOOD_PICKUP_POINTS = [
-  { value: 'north_gate', label: '北门', area: 'inside', fee: 2 },
-  { value: 'southeast_gate', label: '东南门', area: 'inside', fee: 2 },
-  { value: 'sunshine', label: '阳光', area: 'outside', fee: 3 },
-  { value: 'commercial_street', label: '商业街', area: 'inside', fee: 1 },
-  { value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0.5 }
+  { value: 'north_gate', label: '北门', area: 'inside', fee: 3 },
+  { value: 'southeast_gate', label: '东南门', area: 'inside', fee: 3 },
+  { value: 'sunshine', label: '阳光', area: 'outside', fee: 5.5 },
+  { value: 'commercial_street', label: '商业街', area: 'inside', fee: 2.5 },
+  { value: 'zijinghu_market', label: '紫荆湖市集', area: 'outside', fee: 3.5 },
+  { value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0 }
 ]
 
 // 「您宿舍楼下」取餐选项：按用户收货楼栋映射到实际取餐位置（南海 12 项，方案 §4.2.1）。
@@ -49,7 +52,9 @@ module.exports = {
   FOOD_OPEN_TIME,
   FOOD_CLOSE_TIME,
   FOOD_DELIVERY_MINUTES,
+  FOOD_MAX_PICKUP_IMAGES,
   FOOD_BUILDING_9_FEE,
+  FOOD_DOOR_FEE,
   FOOD_PICKUP_POINTS,
   FOOD_DORM_PICKUP_MAP,
   isFoodBuilding9,

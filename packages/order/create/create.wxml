@@ -50,7 +50,7 @@
         </view>
       </view>
       <view wx:if="{{hasOffCampus}}" class="field-title spacing-title">在哪里取？</view>
-      <view wx:if="{{hasOffCampus}}" class="segment-grid {{scopeStations.length > 2 ? 'three-column' : 'two-column'}}">
+      <view wx:if="{{hasOffCampus}}" class="segment-grid {{scopeStations.length === 3 ? 'three-column' : 'two-column'}} {{scopeStations.length === 4 ? 'scope-grid-equal' : ''}}">
         <view wx:for="{{scopeStations}}" wx:key="value" wx:for-item="station" class="segment scope-segment {{station.value==='off_campus'?'scope-off':''}} {{item.scope===station.value?'selected':''}}" data-id="{{item.id}}" data-value="{{station.value}}" hover-class="tap-soft" bindtap="selectScope"><view>{{station.title}}</view><text>{{station.label}}</text></view>
       </view>
 

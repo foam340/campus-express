@@ -58,6 +58,7 @@ const {
   FOOD_OPEN_TIME,
   FOOD_CLOSE_TIME,
   FOOD_DELIVERY_MINUTES,
+  FOOD_MAX_PICKUP_IMAGES,
   getFoodPickupPoint,
   resolveFoodPickupLocation,
   isFoodCampus
@@ -384,7 +385,7 @@ const refundStatusText = Object.freeze({
   retryable: '退款等待重试', manual_review: '退款需人工核对'
 })
 const urgencyText = Object.freeze({ urgent: '很急', soon: '稍急', today: '今天', tomorrow: '明天' })
-const pickupScopeText = Object.freeze({ campus: '校内', campus_7: '校内', off_campus: '校外' })
+const pickupScopeText = Object.freeze({ campus: '校内', campus_7: '校内', campus_north_gate: '校内', off_campus: '校外' })
 const itemSizeText = Object.freeze({ small: '小件', medium: '中件', large: '大件' })
 
 function unixMilliseconds(value) {
@@ -445,15 +446,15 @@ function mapOrder(row, options = {}) {
       ? `/mini/orders/${encodeURIComponent(row.id)}/attachments/${encodeURIComponent(item.uploadId)}`
       : ''
   }))
-  // 整单取件范围归一化：campus_7（校内7栋后门多多买菜）与 campus 同属「校内」，避免被误判成 mixed（校内+校外）
-  const itemScopes = [...new Set(items.map(item => (item.scope === 'campus_7' ? 'campus' : item.scope)))]
+  // 保留逐件站点；大厅的整单筛选合并各校内站点。
+  const itemScopes = [...new Set(items.map(item => (item.scope === 'off_campus' ? 'off_campus' : 'campus')))]
   const mappedScope = itemScopes.length > 1 ? 'mixed' : (itemScopes[0] || row.pickup_scope || '')
   const hasStation = Boolean(campusCfg && campusCfg.stations && campusCfg.stations.length)
   const pickupStationText = stationLabel(campus, row.pickup_station)
   return {
     id: row.id,
     status: row.status,
-    statusText: isFood && row.status === 'picked' ? '骑手已取餐' : (orderStatusText[row.status] || row.status),
+    statusText: isFood && row.status === 'picked' ? '骑手已取货' : (orderStatusText[row.status] || row.status),
     orderType: isFood ? 'food' : 'express',
     food: isFood ? {
       pickupPoint: row.food_pickup_point || '',
@@ -527,7 +528,7 @@ const orderSelect = `SELECT o.*, COALESCE(NULLIF(r.name_note,''), r.name) AS rid
   (SELECT close_time FROM platform_settings WHERE id = 1 LIMIT 1) AS close_time,
   (SELECT refund.status FROM order_refunds refund WHERE refund.order_id = o.id LIMIT 1) AS refund_status,
   (SELECT refund.amount FROM order_refunds refund WHERE refund.order_id = o.id LIMIT 1) AS refund_amount,
-  (SELECT GROUP_CONCAT(oa_pickup.upload_id) FROM order_attachments oa_pickup
+  (SELECT GROUP_CONCAT(oa_pickup.upload_id ORDER BY oa_pickup.id) FROM order_attachments oa_pickup
     WHERE oa_pickup.order_id = o.id AND oa_pickup.kind = 'pickup') AS pickup_attachment_ids,
   (SELECT GROUP_CONCAT(oa_delivery.upload_id) FROM order_attachments oa_delivery
     WHERE oa_delivery.order_id = o.id AND oa_delivery.kind = 'delivery') AS delivery_attachment_ids
@@ -800,17 +801,23 @@ async function readMiniSettings(executor = pool, campus = 'nanhai') {
 
 function readFoodOrderInput(body) {
   const pickupPoint = validate.oneOf(body && body.pickupPoint, '取餐点', FOOD_PICKUP_POINTS.map(item => item.value))
-  const uploadId = validate.string(body && body.uploadId, '取餐凭证', { min: 16, max: 64 })
+  const ids = Object.hasOwn(body, 'uploadIds') ? body.uploadIds : (body.uploadId ? [body.uploadId] : [])
+  if (!Array.isArray(ids) || !ids.length || ids.length > FOOD_MAX_PICKUP_IMAGES) {
+    throw new HttpError(400, `请上传1至${FOOD_MAX_PICKUP_IMAGES}张取餐凭证`, 'INVALID_PICKUP_IMAGES')
+  }
+  const uploadIds = ids.map(id => validate.string(typeof id === 'string' ? id : '', '取餐凭证', { min: 16, max: 64 }))
+  if (new Set(uploadIds).size !== uploadIds.length) throw new HttpError(400, '请勿重复上传同一张取餐凭证', 'DUPLICATE_PICKUP_UPLOAD')
   const quotedTotal = validate.numeric(body.quotedTotal, '前端报价', { min: 0, max: 10000 })
   return {
     orderType: 'food',
     pickupPoint,
     pickupCode: validate.string(body && body.pickupCode, '取餐识别信息', { max: 50 }),
     merchantName: validate.string(body && body.merchantName, '商家名', { max: 40 }),
+    noUpstairs: Object.hasOwn(body, 'noUpstairs') ? validate.boolean(body.noUpstairs, '楼下送达') : false,
     note: validate.string(body && body.note, '备注', { max: 100 }),
     couponId: validate.string(body && body.couponId, '优惠券', { max: 32 }),
     quotedTotal,
-    uploadId
+    uploadIds
   }
 }
 
@@ -829,12 +836,13 @@ async function createFoodOrder(request, response, campus, cnMinutes) {
     if (input.pickupPoint === 'dorm_downstairs' && !pickupLocation) throw new HttpError(400, '该楼栋暂未配置楼下取餐位置', 'FOOD_PICKUP_LOCATION_UNKNOWN')
     const [settingsRows] = await connection.execute('SELECT commission_rate FROM platform_settings WHERE campus = ? LIMIT 1', [campus])
     if (!settingsRows.length) throw new HttpError(503, '平台设置尚未初始化', 'SETTINGS_NOT_INITIALIZED')
-    const pricing = calculateFoodPrice(pickupPoint, request.miniUser.building, settingsRows[0])
+    const pricing = calculateFoodPrice(pickupPoint, request.miniUser.building, settingsRows[0], input.noUpstairs)
+    const placeholders = input.uploadIds.map(() => '?').join(',')
     const [uploads] = await connection.execute(
-      `SELECT id FROM order_uploads WHERE user_id = ? AND kind = 'pickup' AND status = 'uploaded' AND id = ? FOR UPDATE`,
-      [request.miniUser.id, input.uploadId]
+      `SELECT id FROM order_uploads WHERE user_id = ? AND kind = 'pickup' AND status = 'uploaded' AND id IN (${placeholders}) FOR UPDATE`,
+      [request.miniUser.id, ...input.uploadIds]
     )
-    if (!uploads.length) throw new HttpError(400, '取餐凭证已失效，请重新上传', 'PICKUP_UPLOAD_INVALID')
+    if (uploads.length !== input.uploadIds.length) throw new HttpError(400, '取餐凭证已失效，请重新上传', 'PICKUP_UPLOAD_INVALID')
     let discount = 0
     let coupon = null
     if (input.couponId) {
@@ -858,22 +866,24 @@ async function createFoodOrder(request, response, campus, cnMinutes) {
     const deadlineAt = new Date(Date.now() + FOOD_DELIVERY_MINUTES * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ')
     const riderIncome = Number((pricing.total * (1 - pricing.commissionRate / 100)).toFixed(2))
     await connection.execute(
-      `INSERT INTO orders (id, user_id, contact_name, phone, building, room, campus, address, pieces, urgency, no_upstairs,
+      `INSERT INTO orders (id, user_id, contact_name, phone, building, room, campus, address, pieces, urgency, no_upstairs, note,
          pricing_model, pricing_version, order_type, food_pickup_point, food_pickup_location, food_pickup_code, food_merchant_name, food_base_fee,
          item_subtotal, bundle_discount, urgency_fee, door_fee, building_fee,
          pickup_screenshot_url, original_price, coupon_discount, paid_amount, rider_income, status, deadline_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'today', 0,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'today', ?, ?,
          'food_v1', ?, 'food', ?, ?, ?, ?, ?,
-         0, 0, 0, 0, ?,
+         0, 0, 0, ?, ?,
          ?, ?, ?, 0, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-      [orderId, request.miniUser.id, request.miniUser.nickname, request.miniUser.phone, request.miniUser.building, request.miniUser.room, campus, '',
+      [orderId, request.miniUser.id, request.miniUser.nickname, request.miniUser.phone, request.miniUser.building, request.miniUser.room, campus, '', input.noUpstairs ? 1 : 0, input.note,
         pricing.pricingVersion,
         input.pickupPoint, pickupLocation, input.pickupCode, input.merchantName, pricing.baseFee,
-        pricing.buildingFee, input.uploadId, pricing.total, discount, riderIncome, payableAmount <= 0 ? 'waiting' : 'unpaid', deadlineAt]
+        pricing.doorFee, pricing.buildingFee, input.uploadIds[0], pricing.total, discount, riderIncome, payableAmount <= 0 ? 'waiting' : 'unpaid', deadlineAt]
     )
     if (payableAmount <= 0) await queueNewOrderRiderEmail(connection, orderId)
-    await connection.execute("UPDATE order_uploads SET status = 'attached', updated_at = UTC_TIMESTAMP() WHERE id = ?", [input.uploadId])
-    await connection.execute("INSERT INTO order_attachments (order_id, upload_id, kind, created_at) VALUES (?, ?, 'pickup', UTC_TIMESTAMP())", [orderId, input.uploadId])
+    for (const uploadId of input.uploadIds) {
+      await connection.execute("UPDATE order_uploads SET status = 'attached', updated_at = UTC_TIMESTAMP() WHERE id = ?", [uploadId])
+      await connection.execute("INSERT INTO order_attachments (order_id, upload_id, kind, created_at) VALUES (?, ?, 'pickup', UTC_TIMESTAMP())", [orderId, uploadId])
+    }
     if (coupon) {
       const couponFields = payableAmount <= 0
         ? "status = 'used', used_order_id = ?, used_at = UTC_TIMESTAMP()"
@@ -903,9 +913,10 @@ function readOrderInput(body, campus) {
       throw new HttpError(400, `每单应包含1至${MAX_ITEMIZED_ORDER_ITEMS}件快递`, 'INVALID_ORDER_ITEMS')
     }
     if (!['today', 'soon', 'urgent'].includes(urgency)) throw new HttpError(400, '新版订单送达时限无效', 'INVALID_URGENCY')
+    const allowedScopes = campus === 'nanhai' ? ITEM_SCOPES : ITEM_SCOPES.filter(scope => scope !== 'campus_north_gate')
     const items = body.items.map((item, index) => ({
       index: index + 1,
-      scope: validate.oneOf(item && item.scope, `第${index + 1}件取件地点`, ITEM_SCOPES),
+      scope: validate.oneOf(item && item.scope, `第${index + 1}件取件地点`, allowedScopes),
       size: validate.oneOf(item && item.size, `第${index + 1}件尺寸`, ITEM_SIZES),
       uploadId: validate.string(item && item.uploadId, `第${index + 1}件图片凭证`, { min: 16, max: 64 })
     }))

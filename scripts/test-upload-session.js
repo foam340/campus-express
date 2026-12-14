@@ -90,12 +90,33 @@ async function testPartialRetry() {
   assert.deepEqual(posts[0].data.items.map(item => item.uploadId), ['id-a', 'id-b'])
 }
 
+async function testFoodMultiImageRetry() {
+  let retries = 0
+  const uploaded = configureWxUpload(new Map([
+    ['first', () => 'food-image-1'],
+    ['second', () => { if (++retries === 1) throw new Error('network interrupted'); return 'food-image-2' }]
+  ]))
+  const { api, posts } = harness()
+  const form = api.openUploadSession('pickup')
+  const food = { pickupPoint: 'north_gate', pickupImages: ['first', 'second'], quotedTotal: '3.50', noUpstairs: true }
+  await assert.rejects(api.createFoodOrder(food, form), { code: 'PARTIAL_UPLOAD_FAILED' })
+  assert.equal(posts.length, 0)
+  await api.createFoodOrder(food, form)
+  assert.deepEqual(uploaded, ['first', 'second', 'second'])
+  assert.equal(posts.length, 1)
+  assert.deepEqual(posts[0].data.uploadIds, ['food-image-1', 'food-image-2'])
+  assert.equal(Object.hasOwn(posts[0].data, 'uploadId'), false, 'Old servers must not silently drop the extra image')
+  assert.equal(posts[0].data.quotedTotal, 3.5)
+  assert.equal(posts[0].data.noUpstairs, true)
+}
+
 async function testPayloadAndScope() {
   let id = 0
   const uploaded = configureWxUpload(new Map([['pic', () => `id-${++id}`]]))
   const { api, posts } = harness()
   await api.createFoodOrder({ pickupPoint: 'north_gate', pickupImage: 'pic' }, api.openUploadSession('pickup'))
   assert.equal(posts[0].data.uploadId, 'id-1')
+  assert.equal(posts[0].data.noUpstairs, false)
   await api.createOrder({ images: ['pic'] }, api.openUploadSession('pickup'))
   assert.deepEqual(posts[1].data.uploadIds, ['id-2'])
   const form = api.openUploadSession('pickup')
@@ -212,6 +233,7 @@ async function main() {
   await testPickupReviewSurvivesReopen()
   await testPartialRetry()
   await testPayloadAndScope()
+  await testFoodMultiImageRetry()
   await testInvalidAndUncertain()
   await testUncertainExpiryAndInvalidReplay()
   await testClosedAndSwitched()

@@ -11,17 +11,20 @@
 const FOOD_OPEN_TIME = '08:00'
 const FOOD_CLOSE_TIME = '20:00'
 const FOOD_DELIVERY_MINUTES = 30
+const FOOD_MAX_PICKUP_IMAGES = 3
 const FOOD_BUILDING_9_FEE = 0.5
+const FOOD_DOOR_FEE = 0.5
 // 抽成沿用南海快递 10%；实际以 platform_settings.commission_rate 为准，此处仅作兜底语义记录。
 const FOOD_COMMISSION_RATE = 10
 
-// 取餐点：value 稳定标识；area ∈ inside/outside/dorm；fee 每单基础费（元）。
+// 取餐点：value 稳定标识；area ∈ inside/outside/dorm；fee 为普通楼栋楼下送达的每单基础费（元）。
 const FOOD_PICKUP_POINTS = Object.freeze([
-  Object.freeze({ value: 'north_gate', label: '北门', area: 'inside', fee: 2 }),
-  Object.freeze({ value: 'southeast_gate', label: '东南门', area: 'inside', fee: 2 }),
-  Object.freeze({ value: 'sunshine', label: '阳光', area: 'outside', fee: 3 }),
-  Object.freeze({ value: 'commercial_street', label: '商业街', area: 'inside', fee: 1 }),
-  Object.freeze({ value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0.5 })
+  Object.freeze({ value: 'north_gate', label: '北门', area: 'inside', fee: 3 }),
+  Object.freeze({ value: 'southeast_gate', label: '东南门', area: 'inside', fee: 3 }),
+  Object.freeze({ value: 'sunshine', label: '阳光', area: 'outside', fee: 5.5 }),
+  Object.freeze({ value: 'commercial_street', label: '商业街', area: 'inside', fee: 2.5 }),
+  Object.freeze({ value: 'zijinghu_market', label: '紫荆湖市集', area: 'outside', fee: 3.5 }),
+  Object.freeze({ value: 'dorm_downstairs', label: '您宿舍楼下', area: 'dorm', fee: 0 })
 ])
 
 // 「您宿舍楼下」取餐选项：按收货楼栋（归一化库存键）映射到实际取餐位置（南海 12 项）。
@@ -68,7 +71,9 @@ module.exports = {
   FOOD_OPEN_TIME,
   FOOD_CLOSE_TIME,
   FOOD_DELIVERY_MINUTES,
+  FOOD_MAX_PICKUP_IMAGES,
   FOOD_BUILDING_9_FEE,
+  FOOD_DOOR_FEE,
   FOOD_COMMISSION_RATE,
   FOOD_PICKUP_POINTS,
   FOOD_DORM_PICKUP_MAP,

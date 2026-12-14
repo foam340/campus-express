@@ -174,7 +174,7 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
   const settings = settingsFor(campus)
   const rows = []
   const uploads = [{ id: 'a'.repeat(16) }]
-  const user = { id: 123, campus, nickname: 'fixture', phone: '19900000016', building: campus === 'shipai' ? '东2栋' : '9', room: '421' }
+  const user = { id: 123, campus, nickname: 'fixture', phone: '13800000000', building: campus === 'shipai' ? '东2栋' : '9', room: '421' }
   const rider = { id: 456, campus, gender: 'female', experience_points: 0 }
   const db = { async execute(sql, values) {
     if (sql.includes('FROM riders') && sql.includes('WHERE user_id = ?')) return [[rider]]
@@ -188,7 +188,7 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
       if (sql.includes('commission_rate')) assert.equal(values[0], campus, 'Read authenticated campus pricing')
       return [[settings]]
     }
-    if (sql.startsWith('SELECT id FROM order_uploads')) return [uploads]
+    if (sql.startsWith('SELECT id FROM order_uploads')) return [uploads.filter(upload => values.slice(1).includes(upload.id))]
     if (sql.includes('FROM user_coupons')) return [[coupon]]
     if (sql.startsWith('INSERT INTO orders')) {
       const columns = sql.slice(sql.indexOf('(') + 1, sql.indexOf(')')).split(',').map(value => value.trim())
@@ -230,7 +230,7 @@ function routeHarness(campus, version, quote, coupon, now = '2026-10-20T04:00:00
     return new Promise((resolve, reject) => routes.get(route)(request, { json: resolve, status() { return this } }, reject))
   }
   return {
-    settings, rows, user, body, rider,
+    settings, rows, user, body, rider, uploads,
     order: () => invoke('post:/orders', { body, miniUser: user }),
     accept: orderId => invoke('post:/rider/orders/:id/accept', { params: { id: orderId }, miniUser: { ...user, id: 456 } }),
     readSettings: () => invoke('get:/settings', { query: { campus } })
@@ -338,6 +338,60 @@ async function testRoutes() {
   await Promise.resolve()
 }
 
+async function testNanhaiNorthGate() {
+  const { getCampusConfig: clientCampus } = require('../config/constants')
+  const { filterOrders } = require('../utils/order-filters')
+  const north = 'campus_north_gate'
+  const clientStations = clientCampus('nanhai').scopeStations
+  assert.deepEqual(clientStations, getCampusConfig('nanhai').scopeStations)
+  const { page, normalizePricing } = loadPage()
+  page.data.scopeStations = clientStations
+  page.data.user = { campus: 'nanhai', building: '7', room: '321' }
+  page.data.pricing = normalizePricing(clientPricing(settingsFor('nanhai')))
+  for (const size of ['small', 'medium', 'large']) {
+    const prices = []
+    for (const scope of ['campus', 'campus_7', north]) {
+      page.refresh([{ id: 1, scope: 'campus', size, image: 'fixture' }], { urgency: 'today', deliveryMode: 'downstairs' })
+      page.selectScope({ currentTarget: { dataset: { id: 1, value: scope } } })
+      assert.equal(page.data.cards[0].scope, scope)
+      prices.push(page.data.cards[0].price)
+      const fixture = routeHarness('nanhai', 3, Number(page.data.totalText))
+      Object.assign(fixture.user, page.data.user)
+      Object.assign(fixture.body, { urgency: 'today', noUpstairs: true })
+      Object.assign(fixture.body.items[0], { scope, size })
+      const { order } = await fixture.order()
+      assert.equal(order.items[0].unitPrice, prices.at(-1))
+      assert.equal(order.pickupScope, 'campus')
+      if (scope === north) {
+        assert.equal(order.items[0].scopeLabel, '校内 北门')
+        assert.equal(JSON.parse(fixture.rows[0].item_details_json)[0].scope, north)
+      }
+    }
+    assert.deepEqual(prices, Array(3).fill(settingsFor('nanhai')[`item_${size}_campus_price`]))
+  }
+  for (const [other, group, scopes, total] of [['campus_7', 'campus', ['campus'], 2], ['off_campus', 'mixed', ['campus', 'off_campus'], 3]]) {
+    const fixture = routeHarness('nanhai', 3, total)
+    fixture.user.building = '7'
+    Object.assign(fixture.body, { urgency: 'today', noUpstairs: true })
+    fixture.body.items[0].scope = north
+    const second = { id: 'b'.repeat(16) }
+    fixture.uploads.push(second)
+    fixture.body.items.push({ scope: other, size: 'small', uploadId: second.id })
+    const { order } = await fixture.order()
+    assert.equal(order.pickupScope, group)
+    assert.deepEqual(Array.from(order.pickupScopes), scopes)
+    assert.equal(filterOrders([order], { scope: 'campus' }).length, 1)
+    assert.equal(filterOrders([order], { scope: 'off_campus' }).length, group === 'mixed' ? 1 : 0)
+  }
+  for (const campus of ['shipai', 'gqg']) {
+    assert(!clientCampus(campus).scopeStations?.some(station => station.value === north))
+    const fixture = routeHarness(campus, 3, 0)
+    fixture.body.items[0].scope = north
+    await assert.rejects(fixture.order, { status: 400, code: 'INVALID_INPUT' })
+    assert.equal(fixture.rows.length, 0)
+  }
+}
+
 async function testDeliveryOptions() {
   const { buildFilterGroups, filterOrders } = require('../utils/order-filters')
   for (const campus of ['nanhai', 'shipai', 'gqg']) {
@@ -399,7 +453,8 @@ async function main() {
   testGqgAlignedPricing()
   testBoundariesAndCoupons()
   await testRoutes()
+  await testNanhaiNorthGate()
   await testDeliveryOptions()
-  console.log(`Itemized bundle checks passed: ${cases} frontend/backend cases, three delivery options, creation-based deadlines, fee thresholds, coupons, V2 compatibility, V3 snapshots and quote validation.`)
+  console.log(`Itemized bundle checks passed: ${cases} frontend/backend cases, three delivery options, creation-based deadlines, fee thresholds, coupons, V2 compatibility, V3 snapshots, quote validation, and Nanhai North Gate.`)
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

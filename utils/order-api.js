@@ -184,15 +184,17 @@ function createFoodOrder(payload, form) {
   const input = payload || {}
   const pickupPoint = String(input.pickupPoint || '')
   if (!pickupPoint) return Promise.reject(new Error('FOOD_PICKUP_POINT_REQUIRED'))
-  const path = String(input.pickupImage || '')
-  if (!path) return Promise.reject(new Error('PICKUP_IMAGE_REQUIRED'))
+  const paths = Array.isArray(input.pickupImages) ? input.pickupImages.slice() : [String(input.pickupImage || '')].filter(Boolean)
+  if (!paths.length || paths.some(path => typeof path !== 'string' || !path)) return Promise.reject(new Error('PICKUP_IMAGE_REQUIRED'))
   return submitWithUploads(form, UPLOAD_SCOPES.pickup, ['food', input], async session => {
-    const { results: [uploadId] } = await createUploadSession(session, [path], uploadPickup, 3)
+    const { results: uploadIds } = await createUploadSession(session, paths, uploadPickup, 3)
     return {
       url: '/mini/orders', method: 'POST', errorMessage: 'ORDER_CREATE_FAILED',
       data: {
-        orderType: 'food', pickupPoint, uploadId,
+        // Single-image orders keep the old protocol. Multi-image orders must not silently fall back to one image.
+        orderType: 'food', pickupPoint, ...(uploadIds.length === 1 ? { uploadId: uploadIds[0] } : { uploadIds }),
         pickupCode: String(input.pickupCode || ''), merchantName: String(input.merchantName || ''),
+        noUpstairs: input.noUpstairs === true,
         note: String(input.note || ''), couponId: String(input.couponId || ''), quotedTotal: Math.max(0, Number(input.quotedTotal) || 0)
       }
     }
@@ -284,14 +286,10 @@ function submitCampusChange(payload) {
   return request({ url: '/mini/campus-change-requests', method: 'POST', idempotent: true, data: payload || {} })
     .then(data => data && data.request ? Object.assign({}, data.request, data.user ? { user: data.user } : {}) : null)
 }
-function listCampusChangeRequests() {
-  return request({ url: '/mini/campus-change-requests', showLoading: false })
-    .then(data => Array.isArray(data && data.items) ? data.items : [])
-}
 
 module.exports = {
   listMyOrders, getPendingPickupReview, confirmPickupReview, getCurrentUser, getOrder, listCoupons, getHomeOverview, redeemCoupon, createOrder, createFoodOrder, cancelOrder, confirmReceipt, reportMissing,
   applyRider, listRiderHall, acceptOrder, transferOrder, listRiderTasks, updateRiderStatus, getRiderWallet, requestWithdrawal,
-  getPaymentSign, confirmWechatPayment, submitFeedback, getMiniSettings, updateRiderEmail, submitCampusChange, listCampusChangeRequests,
+  getPaymentSign, confirmWechatPayment, submitFeedback, getMiniSettings, updateRiderEmail, submitCampusChange,
   openUploadSession, closeUploadSession, resetUploadSessions, UPLOAD_SCOPES
 }

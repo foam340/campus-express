@@ -6,7 +6,13 @@ const orderApi = require('../../../utils/order-api')
 const { offerCashier, offerWechatPayment, resumeCashier, suspendCashier } = require('../../../utils/xorpay-cashier')
 const { checkImages } = require('../../../utils/content-security')
 const { ROUTES } = require('../../../config/constants')
-const { FOOD_PICKUP_POINTS, FOOD_BUILDING_9_FEE, FOOD_DELIVERY_MINUTES, isFoodBuilding9, resolveFoodPickupLocation } = require('../../../config/food')
+const { FOOD_PICKUP_POINTS, FOOD_BUILDING_9_FEE, FOOD_DOOR_FEE, FOOD_DELIVERY_MINUTES, FOOD_MAX_PICKUP_IMAGES, isFoodBuilding9, resolveFoodPickupLocation } = require('../../../config/food')
+
+const SAME_DOWNSTAIRS_MESSAGE = '宿舍楼下取餐仅支持送到宿舍门口'
+
+function isSameDownstairs(pickup, noUpstairs) {
+  return pickup === 'dorm_downstairs' && noUpstairs
+}
 
 function money(value) {
   return (Math.max(0, Number(value) || 0)).toFixed(2)
@@ -45,12 +51,16 @@ createPage({
     pickupPoints: [],
     pickup: '',
     pickupLocation: '',
-    pickupImage: '',
+    pickupImages: [],
+    maxPickupImages: FOOD_MAX_PICKUP_IMAGES,
     pickupInfo: '',
     merchantName: '',
+    noUpstairs: false,
     baseFeeText: '0.00',
     buildingFeeText: '0.00',
     buildingFeeVisible: false,
+    doorOptionFeeText: money(FOOD_DOOR_FEE),
+    doorFeeVisible: false,
     totalText: '0.00',
     canSubmit: false,
     submitting: false,
@@ -68,7 +78,7 @@ createPage({
     showCouponSheet: false,
     scrollPct: 0,
     pageScrollRange: 0,
-    deliveryText: `下单成功后 ${FOOD_DELIVERY_MINUTES} 分钟内送达`
+    deliveryText: `下单成功后 ${FOOD_DELIVERY_MINUTES} 分钟内送达。`
   },
   onLoad() {
     const user = store.getUser() || {}
@@ -129,7 +139,8 @@ createPage({
     const baseFee = point ? point.fee : 0
     const buildingFee = point && point.value !== 'dorm_downstairs' && isFoodBuilding9(user.building) ? FOOD_BUILDING_9_FEE : 0
     const pickupLocation = this.data.pickup === 'dorm_downstairs' ? resolveFoodPickupLocation(user.building) : ''
-    const beforeCoupon = baseFee + buildingFee
+    const doorFee = point && !this.data.noUpstairs ? FOOD_DOOR_FEE : 0
+    const beforeCoupon = baseFee + buildingFee + doorFee
     const now = Date.now()
     const coupons = this.data.coupons || []
     const eligibleCoupons = coupons.filter(item => usableCoupon(item, beforeCoupon, now))
@@ -141,7 +152,7 @@ createPage({
     if (this.couponMode === 'auto') selectedCoupon = bestCoupon(eligibleCoupons, beforeCoupon)
     const couponDiscount = selectedCoupon ? couponEffectiveDiscount(selectedCoupon, beforeCoupon) : 0
     const total = Math.max(0, beforeCoupon - couponDiscount)
-    const canSubmit = Boolean(this.data.pickup && this.data.pickupImage && user.building && user.room)
+    const canSubmit = !isSameDownstairs(this.data.pickup, this.data.noUpstairs) && Boolean(this.data.pickup && this.data.pickupImages.length && user.building && user.room)
     const couponOptions = coupons.filter(item => item.status === 'available' && couponExpiry(item) > now).map(item => {
       const eligible = usableCoupon(item, beforeCoupon, now)
       return Object.assign({}, item, {
@@ -156,6 +167,7 @@ createPage({
       baseFeeText: money(baseFee),
       buildingFeeText: money(buildingFee),
       buildingFeeVisible: buildingFee > 0,
+      doorFeeVisible: doorFee > 0,
       totalText: money(total),
       couponDiscountText: money(couponDiscount),
       couponDiscountVisible: couponDiscount > 0,
@@ -205,50 +217,88 @@ createPage({
     this.recompute()
   },
   selectPickup(event) {
+    if (this.data.submitting) return
     const value = String(event.currentTarget.dataset.value || '')
     if (!this.data.pickupPoints.some(item => item.value === value)) return
-    this.setData({ pickup: value })
+    if (isSameDownstairs(value, this.data.noUpstairs)) {
+      this.setData({ pickup: value, noUpstairs: false })
+      wx.showToast({ title: SAME_DOWNSTAIRS_MESSAGE, icon: 'none' })
+    } else {
+      this.setData({ pickup: value })
+    }
     this.recompute()
   },
   choosePickupImage() {
+    const remaining = FOOD_MAX_PICKUP_IMAGES - this.data.pickupImages.length
+    if (remaining <= 0 || this.pickingPickupImages || this.data.submitting) return
+    this.pickingPickupImages = true
     wx.chooseMedia({
-      count: 1,
+      count: remaining,
       mediaType: ['image'],
       sourceType: ['album', 'camera'],
+      fail: () => { this.pickingPickupImages = false },
       success: async result => {
-        const file = result && result.tempFiles && result.tempFiles[0]
-        if (!file || !file.tempFilePath) return
-        const { passed } = await checkImages([file.tempFilePath])
-        if (!passed.length) return
-        this.setData({ pickupImage: passed[0] })
-        this.recompute()
+        try {
+          if (this.__pageUnloaded) return
+          const existing = this.data.pickupImages
+          const selected = (result?.tempFiles || []).map(file => file.tempFilePath).filter(path => path && !existing.includes(path))
+          const paths = [...new Set(selected)].slice(0, remaining)
+          if (!paths.length) return
+          const { passed } = await checkImages(paths)
+          if (!passed.length || this.__pageUnloaded) return
+          this.setData({ pickupImages: [...this.data.pickupImages, ...passed].slice(0, FOOD_MAX_PICKUP_IMAGES) })
+          this.recompute()
+        } catch (_) {
+          if (!this.__pageUnloaded) wx.showToast({ title: '图片检查失败，请重试', icon: 'none' })
+        } finally {
+          this.pickingPickupImages = false
+        }
       }
     })
   },
-  previewPickupImage() {
-    if (this.data.pickupImage) wx.previewImage({ current: this.data.pickupImage, urls: [this.data.pickupImage] })
+  previewPickupImage(event) {
+    const urls = this.data.pickupImages
+    const current = urls[Number(event.currentTarget.dataset.index)]
+    if (current) wx.previewImage({ current, urls })
   },
-  clearPickupImage() {
-    this.setData({ pickupImage: '' })
+  clearPickupImage(event) {
+    if (this.pickingPickupImages || this.data.submitting) return
+    const index = Number(event.currentTarget.dataset.index)
+    if (!Number.isInteger(index) || index < 0 || index >= this.data.pickupImages.length) return
+    this.setData({ pickupImages: this.data.pickupImages.filter((_, i) => i !== index) })
     this.recompute()
   },
   inputPickupInfo(event) { this.setData({ pickupInfo: String(event.detail.value || '').slice(0, 50) }) },
   inputMerchantName(event) { this.setData({ merchantName: String(event.detail.value || '').slice(0, 30) }) },
   inputNote(event) { this.note = String(event.detail.value || '').slice(0, 100) },
+  selectDeliveryMode(event) {
+    if (this.data.submitting) return
+    const mode = event.currentTarget.dataset.mode
+    if (mode !== 'door' && mode !== 'downstairs') return
+    if (this.rejectSameDownstairs(mode === 'downstairs')) return
+    this.setData({ noUpstairs: mode === 'downstairs' })
+    this.recompute()
+  },
+  rejectSameDownstairs(noUpstairs = this.data.noUpstairs) {
+    if (!isSameDownstairs(this.data.pickup, noUpstairs)) return false
+    wx.showToast({ title: SAME_DOWNSTAIRS_MESSAGE, icon: 'none' })
+    return true
+  },
   editAddress() { wx.navigateTo({ url: `${ROUTES.editProfile}?from=create` }) },
   submit() {
-    if (this.data.submitting) return
+    if (this.data.submitting || this.pickingPickupImages || this.rejectSameDownstairs()) return
     const user = this.data.user || {}
     if (!this.data.pickup) { wx.showToast({ title: '请选择取餐地点', icon: 'none' }); return }
-    if (!this.data.pickupImage) { wx.showToast({ title: '请上传取餐凭证截图', icon: 'none' }); return }
+    if (!this.data.pickupImages.length) { wx.showToast({ title: '请上传取餐凭证截图', icon: 'none' }); return }
     if (!user.building || !user.room) { wx.showToast({ title: '请先完善收货地址', icon: 'none' }); return }
     const point = this.data.pickupPoints.find(item => item.value === this.data.pickup)
     const locationLine = this.data.pickup === 'dorm_downstairs'
       ? `\n取餐位置：${this.data.pickupLocation || '未配置'}`
       : ''
+    const destination = this.data.noUpstairs ? `${user.building}楼下` : `${user.building}${user.room}（宿舍门口）`
     wx.showModal({
       title: '确认下单',
-      content: `取餐点：${point.label}${locationLine}\n送达：${user.building}${user.room}（宿舍门口）\n预计应付 ¥${this.data.totalText}`,
+      content: `取餐点：${point.label}${locationLine}\n送达：${destination}\n预计应付 ¥${this.data.totalText}`,
       confirmText: '确认提交',
       success: result => {
         if (!result.confirm) return
@@ -257,15 +307,17 @@ createPage({
     })
   },
   createOrder() {
-    if (this.data.submitting || this.__pageUnloaded) return
+    if (this.data.submitting || this.pickingPickupImages || this.__pageUnloaded || !this.data.pickupImages.length) return
     if (this.pendingPayOrderId) return this.openOrderDetail(this.pendingPayOrderId)
+    if (this.rejectSameDownstairs()) return
     this.setData({ submitting: true })
     if (!this.uploadForm) this.uploadForm = orderApi.openUploadSession(orderApi.UPLOAD_SCOPES.pickup)
     return orderApi.createFoodOrder({
       pickupPoint: this.data.pickup,
-      pickupImage: this.data.pickupImage,
+      pickupImages: this.data.pickupImages,
       pickupCode: this.data.pickupInfo,
       merchantName: this.data.merchantName,
+      noUpstairs: this.data.noUpstairs,
       note: this.note || '',
       couponId: this.data.selectedCouponId,
       quotedTotal: this.data.totalText

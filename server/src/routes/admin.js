@@ -108,7 +108,9 @@ function mapOrder(row) {
     const parsed = typeof row.item_details_json === 'string' ? JSON.parse(row.item_details_json) : row.item_details_json
     if (Array.isArray(parsed)) itemDetails = parsed
   } catch (error) {}
-  const itemScopes = [...new Set(itemDetails.map(item => item && item.scope).filter(scope => pickupScopeLabels[scope]))]
+  const itemScopes = [...new Set(itemDetails.map(item => item && item.scope)
+    .map(scope => ['campus_7', 'campus_north_gate'].includes(scope) ? 'campus' : scope)
+    .filter(scope => scope === 'campus' || scope === 'off_campus'))]
   const pickupScope = itemScopes.length > 1 ? 'mixed' : (itemScopes[0] || row.pickup_scope || '')
   return {
     id: row.id,
@@ -1237,10 +1239,20 @@ router.post('/coupons/grants', requireRoles('operator'), requireIdempotency, asy
   const result = await transaction(async connection => {
     let users
     if (scope === 'single') {
-      const [rows] = await connection.execute('SELECT id, campus AS user_campus FROM users WHERE phone = ? AND status = \'active\' LIMIT 1', [targetPhone])
+      if (!config.wechatNewAppId) throw new HttpError(503, '新版小程序发券暂不可用，请联系平台', 'COUPON_NEW_APP_NOT_CONFIGURED')
+      // 以新版登录可访问的账号为准，兼容直接注册及已关联到新版的账号；不回落到旧版独立账号。
+      const [rows] = await connection.execute(
+        `SELECT u.id FROM users u
+          WHERE u.phone = ? AND u.campus = ? AND u.status = 'active'
+            AND (u.wechat_app_id = ? OR EXISTS (
+              SELECT 1 FROM mini_wechat_account_links l WHERE l.user_id = u.id AND l.app_id = ?
+            ))
+          ORDER BY u.id LIMIT 2 FOR UPDATE`,
+        [targetPhone, campus, config.wechatNewAppId, config.wechatNewAppId]
+      )
+      if (!rows.length) throw new HttpError(404, '当前校区未找到该手机号可用的新版账号，请核对手机号和校区', 'COUPON_NEW_USER_NOT_FOUND')
+      if (rows.length > 1) throw new HttpError(409, '该手机号在当前校区匹配多个新版账号，未发券，请联系平台核对', 'COUPON_NEW_USER_AMBIGUOUS')
       users = rows
-      if (!users.length) throw new HttpError(404, '未找到该手机号对应的用户', 'USER_NOT_FOUND')
-      if (rows[0].user_campus !== campus) throw new HttpError(409, '该用户不在当前校区，无法在当前校区发券', 'USER_CAMPUS_MISMATCH')
     } else {
       const [rows] = await connection.query('SELECT id FROM users WHERE status = \'active\' AND campus = ? ORDER BY id LIMIT 100000', [campus])
       users = rows
@@ -1272,7 +1284,8 @@ router.post('/coupons/grants', requireRoles('operator'), requireIdempotency, asy
       )
     }
     await writeAudit(connection, request, 'coupon_granted', 'coupon_campaign', campaignResult.insertId, {
-      name, scope, campus, targetPhone: targetPhone || null, quantity, users: users.length, totalIssued, amount, minSpend, validDays
+      name, scope, campus, targetPhone: targetPhone || null, quantity, users: users.length, totalIssued, amount, minSpend, validDays,
+      ...(scope === 'single' ? { targetUserId: String(users[0].id) } : {})
     })
     return { id: String(campaignResult.insertId), name, campus, issued: totalIssued, status: 'running' }
   })

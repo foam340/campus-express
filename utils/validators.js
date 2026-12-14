@@ -16,11 +16,6 @@ function isName(value) {
   return text.length >= 1 && text.length <= 12
 }
 
-function isAddress(value) {
-  const text = String(value || '').trim()
-  return text.length >= 2 && text.length <= 50
-}
-
 // 骑手收新单通知邮箱：留空合法（=不接收），非空须为合法邮箱。
 function isEmail(value) {
   const text = String(value || '').trim()
@@ -73,4 +68,4 @@ function validateRegistration(data) {
   return ''
 }
 
-module.exports = { isPhone, isRoom, isName, isAddress, isEmail, emailSuspicion, validateRegistration }
+module.exports = { isPhone, isRoom, isName, isEmail, emailSuspicion, validateRegistration }

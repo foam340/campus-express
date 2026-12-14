@@ -3,7 +3,7 @@
 <view wx:if="{{order}}" class="page detail-page">
   <view class="status-hero {{order.status==='completed'?'done-hero':order.status==='disputed'?'danger-hero':''}}">
     <view class="status-kicker">订单状态</view>
-    <view class="status-title">{{order.statusText}}</view>
+    <view class="status-title">{{isFood && order.status === 'picked' ? '骑手已取货' : order.statusText}}</view>
     <view class="status-sub">{{(order.status==='unpaid' ? '支付处理中，请稍候…' : order.status==='waiting' ? '订单已进入接单大厅' : order.status==='delivered' ? '等待用户确认收货' : order.status==='completed' ? (order.observationHours+'小时内可申请理赔') : ((order.deliveryDeadline || order.deadline))+' 前送达')}}</view>
     <view wx:if="{{order.afterSale}}" class="after-pill">{{order.afterSale}}{{order.exceptionText?' · '+order.exceptionText:''}}</view>
     <view wx:if="{{role==='rider' && observationText}}" class="after-pill">{{observationText}}</view>
@@ -17,7 +17,7 @@
       <view class="step-line {{step>=1?'on':''}}"></view>
       <view class="step {{step>=1?'on':''}}"><view class="step-dot">2</view><text>已安排配送</text></view>
       <view class="step-line {{step>=2?'on':''}}"></view>
-      <view class="step {{step>=2?'on':''}}"><view class="step-dot">3</view><text>{{isFood ? '已取餐' : '已取件'}}</text></view>
+      <view class="step {{step>=2?'on':''}}"><view class="step-dot">3</view><text>{{isFood ? '已取货' : '已取件'}}</text></view>
       <view class="step-line {{step>=3?'on':''}}"></view>
       <view class="step {{step>=3?'on':''}}"><view class="step-dot">4</view><text>配送中</text></view>
       <view class="step-line {{step>=4?'on':''}}"></view>
@@ -31,7 +31,7 @@
          性别 female=红 / mixed=橙 / male=蓝；不送上楼=紫 / 送上楼=灰。改这里请同步改那边 -->
     <view class="tag-line">
       <view wx:if="{{order.buildingGenderText}}" class="tag {{order.buildingGender==='female'?'tag-red':(order.buildingGender==='mixed'?'tag-orange':'tag-blue')}}">{{order.buildingGenderText}}</view>
-      <view class="tag {{order.noUpstairs?(isFood?'tag-orange':'tag-purple'):(isFood?'tag-blue':'tag-gray')}}">{{isFood?'送到门口':(order.noUpstairs?'不送上楼':'送上楼')}}</view>
+      <view class="tag {{order.noUpstairs?(isFood?'tag-orange':'tag-purple'):(isFood?'tag-blue':'tag-gray')}}">{{isFood ? (order.noUpstairs ? '送到宿舍楼下' : '送到宿舍门口') : (order.noUpstairs ? '不送上楼' : '送上楼')}}</view>
     </view>
     <view class="info-row"><text>{{isFood ? '外卖信息' : '快递信息'}}</text><text>{{isFood ? (order.food.pickupPointLabel || '外卖代取') : order.pieces + '件'}}</text></view>
     <block wx:if="{{order.pricingModel==='itemized_v1' && order.items.length}}">
@@ -57,6 +57,7 @@
       </block>
       <block wx:elif="{{isFood}}">
         <view class="info-row"><text>取餐服务费</text><text>¥{{order.food.baseFee}}</text></view>
+        <view wx:if="{{order.doorFee>0}}" class="info-row"><text>送到宿舍门口</text><text>+¥{{order.doorFee}}</text></view>
         <view wx:if="{{order.buildingFee>0}}" class="info-row"><text>9栋附加费</text><text>+¥{{order.buildingFee}}</text></view>
       </block>
       <view class="info-row"><text>订单原价</text><text>¥{{order.originalPrice}}</text></view>
@@ -93,7 +94,7 @@
 
   <view wx:if="{{sensitiveVisible && (role==='rider' || order.accepted)}}" class="card contact-card">
     <view class="section-title">{{role==='rider'?'送达信息':'骑手信息'}}</view>
-    <view wx:if="{{role==='rider'}}" class="contact-main"><view class="contact-avatar">{{contactInitial}}</view><view><view class="strong">{{order.contactName}} · {{order.building}}{{order.room}}</view><view class="muted small">{{order.phone}}</view></view></view>
+    <view wx:if="{{role==='rider'}}" class="contact-main"><view class="contact-avatar">{{contactInitial}}</view><view><view class="strong">{{order.contactName}} · {{order.building}}{{isFood && order.noUpstairs ? '楼下' : order.room}}</view><view class="muted small">{{order.phone}}</view></view></view>
     <view wx:else class="contact-main"><view class="contact-avatar rider-avatar">骑</view><view><view class="strong">{{order.riderName || '骑手已接单'}}</view><view class="muted small">{{order.riderPhone}}</view></view></view>
     <view class="secondary-btn call-btn" bindtap="callUser">{{role==='rider'?'打电话给用户':'联系骑手'}}</view>
     <view wx:if="{{role==='rider'}}" class="secondary-btn call-btn sms-btn" bindtap="copyPhone">发短信给用户</view>
@@ -128,7 +129,7 @@
       <view wx:if="{{canRequestCancel}}" class="text-action" bindtap="requestCancel">申请取消 / 联系客服</view>
     </block>
     <block wx:else>
-      <view wx:if="{{order.status==='accepted'}}" class="primary-btn {{submitting?'disabled-btn':''}}" bindtap="advance">{{submitting ? '正在提交…' : (isFood ? '确认已取餐' : '确认已取件')}}</view>
+      <view wx:if="{{order.status==='accepted'}}" class="primary-btn {{submitting?'disabled-btn':''}}" bindtap="advance">{{submitting ? '正在提交…' : (isFood ? '已取货' : '确认已取件')}}</view>
       <view wx:elif="{{useThreeStepDelivery && order.status==='picked'}}" class="primary-btn {{submitting?'disabled-btn':''}}" bindtap="advance">{{submitting?'正在提交…':'开始配送'}}</view>
       <view wx:elif="{{order.status==='delivering' || (!useThreeStepDelivery && order.status==='picked')}}" class="primary-btn {{submitting?'disabled-btn':''}}" bindtap="confirmDelivered">{{submitting?'正在提交…':'确认已送达'}}</view>
       <view wx:elif="{{order.status==='delivered'}}" class="status-notice">
