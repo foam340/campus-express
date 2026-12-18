@@ -45,12 +45,12 @@ function clientPricing(settings) {
 }
 
 function loadPage() {
-  let definition
+  let definition, modal
   const module = { exports: {} }
-  const store = { saveOrders() {}, getOrders: () => [] }
+  const store = { saveOrders() {}, getOrders: () => [], isRegistrationComplete: () => true, getSettings: () => ({}) }
   let submitted
   vm.runInNewContext(fs.readFileSync(path.join(root, 'packages/order/create/create.js'), 'utf8') + '\nmodule.exports = { normalizePricing }', {
-    module, console, wx: {},
+    module, console, wx: { showModal(value) { modal = value } },
     require(name) {
       if (name === '../../../utils/page') return value => { definition = value }
       if (name === '../../../utils/store') return store
@@ -63,7 +63,7 @@ function loadPage() {
     ...definition, data: JSON.parse(JSON.stringify(definition.data)), couponMode: 'auto',
     setData(patch) { Object.assign(this.data, patch) }, measureScrollRange() {}, openOrderDetail() {}
   }
-  return { page, normalizePricing: module.exports.normalizePricing, submitted: () => submitted }
+  return { page, normalizePricing: module.exports.normalizePricing, submitted: () => submitted, get modal() { return modal } }
 }
 
 function discountFor(total) { return total >= 20 ? 3 : total >= 10 ? 1 : total >= 5 ? 0.5 : 0 }
@@ -402,19 +402,22 @@ async function testDeliveryOptions() {
     for (const now of ['2026-10-20T00:00:00Z', beforeCutoff]) {
       for (const [urgency, hours, fee] of [['today', 0, 0], ['soon', 4, 2], ['urgent', 1, 4]]) {
         const fixture = routeHarness(campus, 3, 0, null, now)
+        if (campus === 'shipai') fixture.settings.close_time = '22:30:00'
         fixture.body.urgency = urgency
         const expected = calculateItemizedPrice(fixture.body.items, urgency, false, { ...fixture.settings, item_pricing_version: 3 }, fixture.user, getCampusConfig(campus).building9Fee)
         fixture.body.quotedTotal = expected.total
         const result = await fixture.order()
         const row = fixture.rows[0]
         assert.equal(row.urgency_fee, fee)
-        const deadline = hours ? new Date(Date.parse(now) + hours * 3600000).toISOString().slice(0, 19).replace('T', ' ') : '2026-10-20 15:00:00'
+        const deadline = hours ? new Date(Date.parse(now) + hours * 3600000).toISOString().slice(0, 19).replace('T', ' ') : (campus === 'shipai' ? '2026-10-20 14:30:00' : '2026-10-20 15:00:00')
         assert.equal(row.deadline_at, deadline, 'Deadline starts at order creation and is not reset by acceptance or payment')
+        assert.equal(result.order.deadlineAt, Date.parse(deadline.replace(' ', 'T') + 'Z'))
         assert.equal(result.order.urgencyText, urgency === 'soon' ? '稍急' : urgency === 'urgent' ? '很急' : '今天')
-        assert.equal(result.order.deliveryDeadline, hours ? `下单后 ${hours} 小时` : '今天 23:00')
-        if (urgency === 'urgent') assert.equal(result.order.deadline, '接单后 1 小时', 'Retain old-client deadline wording')
+        assert.equal(result.order.deliveryDeadline, hours ? `下单后 ${hours} 小时` : `今天 ${fixture.settings.close_time.slice(0, 5)}`)
+        if (urgency === 'urgent') assert.equal(result.order.deadline, '下单后 1 小时', 'Old clients must not imply the clock starts on acceptance')
         const settings = await fixture.readSettings()
         assert.equal(settings.data.itemPricing.soonFee, 2)
+        assert.equal(settings.data.expressDeliveryCloseTime, fixture.settings.close_time.slice(0, 5))
       }
     }
     for (const urgency of ['today', 'soon', 'urgent']) {
@@ -443,6 +446,14 @@ async function testDeliveryOptions() {
   assert.equal(client.page.data.urgencyFeeText, '2.00')
   assert.equal(client.page.data.discountText, '0.50', 'Slightly urgent service fee participates in bundle threshold')
   assert.equal(client.page.data.totalText, '4.50')
+  const { getDeadline } = require('../utils/time')
+  client.page.selectUrgency({ currentTarget: { dataset: { value: 'today' } } })
+  client.page.submit()
+  assert.match(client.modal.content, /具体时间见订单/)
+  client.page.setData({ todayDeadlineText: getDeadline('today', { expressDeliveryCloseTime: '22:30' }).text })
+  client.page.submit()
+  assert.match(client.modal.content, /今天 22:30 前/)
+  assert.doesNotMatch(client.modal.content, /23:00/)
   assert.deepEqual(filterOrders([{ id: 1, urgency: 'soon' }, { id: 2, urgency: 'urgent' }], { urgency: 'soon' }).map(order => order.id), [1])
   const beforeSchema = fs.readFileSync(path.join(root, 'server/sql/schema.sql'), 'utf8')
   assert(beforeSchema.includes("urgency ENUM('urgent','today','tomorrow','soon') NOT NULL"))

@@ -46,6 +46,7 @@
 
 .pay-actions { display:flex; flex-direction:column; align-items:center; gap:16rpx; }
 .pay-actions .primary-btn { width:100%; }
+.urge-btn { margin-top:16rpx; }
 .pay-qr-mask { position:fixed; z-index:90; left:0; top:0; right:0; bottom:0; pointer-events:none; opacity:0; background:rgba(20,31,48,.55); transition:opacity .22s var(--ease); }
 .pay-qr-mask.show { pointer-events:auto; opacity:1; }
 .pay-qr-modal { position:fixed; z-index:100; left:0; right:0; bottom:0; transform:translateY(105%); transition:transform .24s var(--ease); }

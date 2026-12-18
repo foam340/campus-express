@@ -1,4 +1,5 @@
 const useThreeStepDelivery = require('../../config/index').wechatDirectPay === true
+const { formatDeliveryDeadline } = require('../../utils/time')
 const SIZE_LABEL = { small: '小件', medium: '中件', large: '大件' }
 const SIZE_ORDER = ['small', 'medium', 'large']
 
@@ -58,7 +59,8 @@ Component({
     isFood: false,
     useThreeStepDelivery,
     foodPickupTag: '',
-    foodMeta: ''
+    foodMeta: '',
+    deliveryDeadlineText: ''
   },
   observers: {
     order(order) {
@@ -68,7 +70,8 @@ Component({
         statusType: statusType(order),
         isFood,
         foodPickupTag: isFood ? foodPickupTag(order) : '',
-        foodMeta: isFood ? foodMeta(order) : ''
+        foodMeta: isFood ? foodMeta(order) : '',
+        deliveryDeadlineText: formatDeliveryDeadline(order)
       })
     }
   },

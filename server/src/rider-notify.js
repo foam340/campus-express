@@ -16,6 +16,10 @@ const NEW_ORDER_RIDER_EMAIL_TYPE = 'new_order_rider_email'
 const NEW_ORDER_RIDER_SCAN_INTERVAL_MS = 60 * 1000
 const NEW_ORDER_RIDER_RETRY_DELAY_MINUTES = 1
 const NEW_ORDER_RIDER_MAX_ATTEMPTS = 3
+const RIDER_URGE_EMAIL_TYPE_PREFIX = 'rider_urge_email_'
+const RIDER_URGE_SCAN_INTERVAL_MS = 20 * 1000
+const RIDER_URGE_RETRY_DELAY_MINUTES = 1
+const RIDER_URGE_MAX_ATTEMPTS = 3
 
 // 校区展示名（campusLabel）/ 驿站文案 / 地址隐藏策略统一走 campus-config（单一权威）。
 function pickupText(order) {
@@ -47,12 +51,12 @@ function foodPickupText(order) {
 function buildFoodOrderRiderEmail(order) {
   const safeId = String(order && order.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(-8)
   return {
-    subject: `[校园递小帮·外卖] ${campusLabel(order.campus)}校区新外卖订单待接：${safeId}`,
+    subject: `【校园递小帮-外卖】 ${campusLabel(order.campus)}校区新外卖订单待接：${safeId}`,
     text: [
       `${campusLabel(order.campus)}校区有新的外卖代拿订单：${safeId}`,
       `取餐点：${foodPickupText(order)}`,
       `送达楼栋：${destinationText(order)}`,
-      `配送位置：宿舍门口`,
+      `配送位置：${Number(order.no_upstairs) === 1 ? '宿舍楼下' : '宿舍门口'}`,
       `骑手可得：¥${Number(order.rider_income) || 0}`,
       `送达要求：${order.deadline_cn || '下单后 30 分钟'}`,
       '',
@@ -65,7 +69,7 @@ function buildNewOrderRiderEmail(order) {
   if (order && order.order_type === 'food') return buildFoodOrderRiderEmail(order)
   const safeId = String(order && order.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(-8)
   return {
-    subject: `[校园代拿] ${campusLabel(order.campus)}校区新订单待接：${safeId}`,
+    subject: `【校园递小帮-快递】 ${campusLabel(order.campus)}校区新订单待接：${safeId}`,
     text: [
       `${campusLabel(order.campus)}校区有新的待接订单：${safeId}`,
       `取件点：${pickupText(order)}`,
@@ -74,6 +78,27 @@ function buildNewOrderRiderEmail(order) {
       `送达：${destinationText(order)}`,
       '',
       '请打开小程序「骑手大厅」抢单。'
+    ].join('\n')
+  }
+}
+
+function statusText(status) {
+  const labels = { accepted: '骑手已接单', picked: '骑手已取货', delivering: '配送中' }
+  return labels[status] || status
+}
+
+function buildRiderUrgeEmail(order) {
+  const safeId = String(order && order.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(-8)
+  const typeText = order && order.order_type === 'food' ? '外卖' : '快递'
+  return {
+    subject: `【校园递小帮-${typeText}】用户催单：${safeId}`,
+    text: [
+      `用户希望你尽快配送这笔${typeText}订单：${safeId}`,
+      `当前状态：${statusText(order && order.status)}`,
+      `送达要求：${order && order.deadline_cn || '按订单时限尽快送达'}`,
+      `送达楼栋：${destinationText(order)}`,
+      '',
+      '请打开小程序「我的任务」查看订单并尽快送达。'
     ].join('\n')
   }
 }
@@ -97,6 +122,20 @@ async function queueNewOrderRiderEmail(executor, orderId) {
     [NEW_ORDER_RIDER_EMAIL_TYPE, orderId]
   )
   return Number(result.affectedRows) === 1
+}
+
+async function queueRiderUrgeEmail(executor, orderId) {
+  if (!executor || typeof executor.execute !== 'function') throw new TypeError('骑手催单邮件任务写入器无效')
+  if (!config.urgentEmail.enabled) return null
+  const [result] = await executor.execute(
+    `INSERT INTO order_notifications
+       (order_id, notification_type, status, due_at, attempts, next_attempt_at,
+        processing_started_at, provider_request_id, provider_biz_id, last_error,
+        sent_at, created_at, updated_at)
+     SELECT ?, ?, 'pending', UTC_TIMESTAMP(), 0, NULL, NULL, '', '', '', NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP()`,
+    [orderId, `${RIDER_URGE_EMAIL_TYPE_PREFIX}${Date.now()}`]
+  )
+  return Number(result.insertId) || null
 }
 
 async function skipNewOrderRiderEmail(executor, orderId, reason) {
@@ -150,6 +189,18 @@ async function abandonInterruptedAttempts() {
   )
 }
 
+async function abandonInterruptedUrgeAttempts() {
+  await pool.execute(
+    `UPDATE order_notifications
+        SET status = 'unknown', processing_started_at = NULL,
+            last_error = '发送进程中断，结果未知；为避免重复邮件不自动重试', updated_at = UTC_TIMESTAMP()
+      WHERE notification_type LIKE ?
+        AND status = 'processing'
+        AND processing_started_at <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)`,
+    [`${RIDER_URGE_EMAIL_TYPE_PREFIX}%`]
+  )
+}
+
 async function claimNotification(notificationId) {
   return transaction(async connection => {
     const [identityRows] = await connection.execute(
@@ -162,7 +213,7 @@ async function claimNotification(notificationId) {
     // 与抢单、取消保持相同的加锁顺序：先订单，后提醒任务。
     const [orderRows] = await connection.execute(
       `SELECT id, campus, status, rider_id, building, pickup_scope, pickup_station, pieces, original_price, rider_income,
-              order_type, food_pickup_point, food_pickup_location, food_merchant_name, deadline_at,
+              order_type, no_upstairs, food_pickup_point, food_pickup_location, food_merchant_name, deadline_at,
               DATE_FORMAT(DATE_ADD(deadline_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:%i') AS deadline_cn
          FROM orders WHERE id = ? LIMIT 1 FOR UPDATE`,
       [orderId]
@@ -338,6 +389,145 @@ async function processNewOrderRiderEmails(limit = 20) {
   return { disabled: false, processed }
 }
 
+async function claimRiderUrgeNotification(notificationId) {
+  return transaction(async connection => {
+    const [identityRows] = await connection.execute(
+      'SELECT order_id FROM order_notifications WHERE id = ? LIMIT 1',
+      [notificationId]
+    )
+    if (!identityRows.length) return null
+    const orderId = identityRows[0].order_id
+    const [orderRows] = await connection.execute(
+      `SELECT id, campus, status, rider_id, building, order_type, no_upstairs,
+              DATE_FORMAT(DATE_ADD(deadline_at, INTERVAL 8 HOUR), '%Y-%m-%d %H:%i') AS deadline_cn
+         FROM orders WHERE id = ? LIMIT 1 FOR UPDATE`,
+      [orderId]
+    )
+    const [notificationRows] = await connection.execute(
+      `SELECT id, order_id, status, attempts, due_at, next_attempt_at
+         FROM order_notifications
+        WHERE id = ?
+          AND status IN ('pending', 'retryable')
+          AND due_at <= UTC_TIMESTAMP()
+          AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
+        LIMIT 1 FOR UPDATE`,
+      [notificationId]
+    )
+    const notification = notificationRows[0]
+    if (!notification) return null
+    const order = orderRows[0]
+    if (!order || !['accepted', 'picked', 'delivering'].includes(order.status) || !order.rider_id) {
+      await connection.execute(
+        `UPDATE order_notifications
+            SET status = 'skipped', next_attempt_at = NULL, processing_started_at = NULL,
+                last_error = '催单时订单已送达、取消或不再由骑手配送', updated_at = UTC_TIMESTAMP()
+          WHERE id = ?`,
+        [notificationId]
+      )
+      return null
+    }
+    if (Number(notification.attempts) >= RIDER_URGE_MAX_ATTEMPTS) {
+      await connection.execute(
+        `UPDATE order_notifications
+            SET status = 'failed', next_attempt_at = NULL,
+                last_error = '催单邮件服务器明确拒绝次数已达上限', updated_at = UTC_TIMESTAMP()
+          WHERE id = ?`,
+        [notificationId]
+      )
+      return null
+    }
+    const [riderRows] = await connection.execute(
+      "SELECT email FROM riders WHERE id = ? AND status = 'approved' AND email IS NOT NULL AND email <> '' LIMIT 1",
+      [order.rider_id]
+    )
+    const recipient = String(riderRows[0] && riderRows[0].email || '').trim()
+    if (!recipient) {
+      await connection.execute(
+        `UPDATE order_notifications
+            SET status = 'skipped', next_attempt_at = NULL, processing_started_at = NULL,
+                last_error = '骑手未填写通知邮箱', updated_at = UTC_TIMESTAMP()
+          WHERE id = ?`,
+        [notificationId]
+      )
+      return null
+    }
+    await connection.execute(
+      `UPDATE order_notifications
+          SET status = 'processing', attempts = attempts + 1, next_attempt_at = NULL,
+              processing_started_at = UTC_TIMESTAMP(), last_error = '', updated_at = UTC_TIMESTAMP()
+        WHERE id = ?`,
+      [notificationId]
+    )
+    return { id: notificationId, orderId: order.id, order, recipient, attempts: Number(notification.attempts) + 1 }
+  })
+}
+
+async function finishRiderUrgeProviderResult(alert, result) {
+  const nextStatus = result.ok
+    ? 'sent'
+    : alert.attempts < RIDER_URGE_MAX_ATTEMPTS ? 'retryable' : 'failed'
+  const nextAttemptSql = nextStatus === 'retryable'
+    ? `DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${RIDER_URGE_RETRY_DELAY_MINUTES} MINUTE)`
+    : 'NULL'
+  await pool.execute(
+    `UPDATE order_notifications
+        SET status = ?, next_attempt_at = ${nextAttemptSql}, processing_started_at = NULL,
+            provider_request_id = ?, provider_biz_id = ?,
+            last_error = ?, sent_at = CASE WHEN ? = 'sent' THEN UTC_TIMESTAMP() ELSE sent_at END,
+            updated_at = UTC_TIMESTAMP()
+      WHERE id = ? AND status = 'processing'`,
+    [
+      nextStatus,
+      result.messageId,
+      result.response,
+      result.ok ? '' : `邮件服务器明确拒绝：${result.code}`.slice(0, 500),
+      nextStatus,
+      alert.id
+    ]
+  )
+}
+
+async function finishRiderUrgeUnknownResult(alert, error) {
+  const safeError = String(error && (error.code || error.name) || 'EMAIL_ERROR').replace(/[^a-zA-Z0-9_.:-]/g, '').slice(0, 80)
+  await pool.execute(
+    `UPDATE order_notifications
+        SET status = 'unknown', next_attempt_at = NULL, processing_started_at = NULL,
+            last_error = ?, updated_at = UTC_TIMESTAMP()
+      WHERE id = ? AND status = 'processing'`,
+    [`催单邮件结果不确定：${safeError}`, alert.id]
+  )
+}
+
+async function processRiderUrgeEmails(limit = 20) {
+  if (!config.urgentEmail.enabled) return { disabled: true, processed: 0 }
+  await abandonInterruptedUrgeAttempts()
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20))
+  const [rows] = await pool.query(
+    `SELECT id
+       FROM order_notifications
+      WHERE notification_type LIKE ?
+        AND status IN ('pending', 'retryable')
+        AND due_at <= UTC_TIMESTAMP()
+        AND (next_attempt_at IS NULL OR next_attempt_at <= UTC_TIMESTAMP())
+      ORDER BY due_at ASC
+      LIMIT ${safeLimit}`,
+    [`${RIDER_URGE_EMAIL_TYPE_PREFIX}%`]
+  )
+  let processed = 0
+  for (const row of rows) {
+    const alert = await claimRiderUrgeNotification(row.id)
+    if (!alert) continue
+    try {
+      const result = await sendRiderWithdrawalEmail(alert.recipient, buildRiderUrgeEmail(alert.order))
+      await finishRiderUrgeProviderResult(alert, result)
+    } catch (error) {
+      await finishRiderUrgeUnknownResult(alert, error)
+    }
+    processed += 1
+  }
+  return { disabled: false, processed }
+}
+
 // 骑手提现结清回执正文：列出本次结清的每笔订单简略信息（完整订单号、骑手可得、完成日期、校区+楼栋）。
 // amount 与 rider_income 均为元（orders 表 decimal(10,2)、mysql2 返回字符串），直接显示，勿再 /100。
 function withdrawLocationText(order) {
@@ -419,10 +609,13 @@ function notifyWithdrawalRequest(withdrawalId) {
 
 module.exports = {
   NEW_ORDER_RIDER_SCAN_INTERVAL_MS,
+  RIDER_URGE_SCAN_INTERVAL_MS,
   queueNewOrderRiderEmail,
   skipNewOrderRiderEmail,
   requeueNewOrderRiderEmail,
   processNewOrderRiderEmails,
+  queueRiderUrgeEmail,
+  processRiderUrgeEmails,
   buildWithdrawalEmail,
   notifyWithdrawalRequest
 }

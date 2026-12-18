@@ -4,6 +4,7 @@ const orderApi = require('../../../utils/order-api')
 const { offerCashier, offerWechatPayment, resumeCashier, suspendCashier } = require('../../../utils/xorpay-cashier')
 const { clearPrivateFileCache, downloadPrivateFiles } = require('../../../utils/private-file')
 const { ROUTES } = require('../../../config/constants')
+const { formatBeijingDeadline, formatDeliveryDeadline } = require('../../../utils/time')
 const useThreeStepDelivery = require('../../../config/index').wechatDirectPay === true
 
 const STEP_MAP = { waiting: 0, accepted: 1, picked: 2, delivering: 3, delivered: 4, completed: 5, cancelled: 0, disputed: 4 }
@@ -33,7 +34,7 @@ function withoutPrivateImages(order) {
 
 createPage({
   /* loading：无本地缓存、正在拉详情时显示骨架屏（加载失败就不再显示，留给 toast 提示） */
-  data: { order: null, loading: false, role: 'user', step: 0, isFood: false, deliveryImages: [], pendingDeliveryImages: [], contactInitial: '', canRequestCancel: false, showExceptionHint: false, canTransfer: false, sensitiveVisible: true, observationText: '', showPayQr: false, payQrImage: '', useThreeStepDelivery, submitting: false, imageLoading: false, pendingScreenshotCount: 0, pendingDeliveryCount: 0, failedScreenshotCount: 0, failedDeliveryCount: 0, retryingImages: false },
+  data: { order: null, loading: false, role: 'user', step: 0, isFood: false, deliveryImages: [], pendingDeliveryImages: [], contactInitial: '', canRequestCancel: false, showExceptionHint: false, canTransfer: false, canUrge: false, urging: false, urged: false, sensitiveVisible: true, observationText: '', showPayQr: false, payQrImage: '', useThreeStepDelivery, submitting: false, imageLoading: false, pendingScreenshotCount: 0, pendingDeliveryCount: 0, failedScreenshotCount: 0, failedDeliveryCount: 0, retryingImages: false },
   onLoad(query) {
     this.id = String(query.id || '')
     this.role = query.role === 'rider' ? 'rider' : 'user'
@@ -150,6 +151,7 @@ createPage({
   },
   renderOrder(order, role) {
     const { configuredHours, observationEndsAt, sensitiveVisible } = getPrivacyState(order, role)
+    const now = Date.now()
     const visibleOrder = sensitiveVisible ? order : Object.assign({}, order, {
       room: '', address: '', phone: '', contactName: '', note: '', screenshots: [], deliveryImages: []
     })
@@ -163,6 +165,10 @@ createPage({
       order: visibleOrder, role,
       step: STEP_MAP[visibleOrder.status] || 0,
       isFood: visibleOrder.orderType === 'food',
+      deliveryDeadlineText: formatDeliveryDeadline(visibleOrder, now),
+      completedObservationText: observationEndsAt
+        ? (now < observationEndsAt ? `售后观察至 ${formatBeijingDeadline(observationEndsAt, now)}` : '售后观察期已结束')
+        : `售后观察期 ${configuredHours} 小时`,
       deliveryImages: sensitiveVisible && Array.isArray(visibleOrder.deliveryImages) && visibleOrder.deliveryImages.length ? visibleOrder.deliveryImages : [],
       contactInitial: String(visibleOrder.contactName || '').charAt(0),
       canRequestCancel: visibleOrder.accepted && !['delivered', 'completed', 'cancelled', 'disputed'].includes(visibleOrder.status),
@@ -170,6 +176,7 @@ createPage({
       showExceptionHint: ['accepted', 'picked', 'delivering'].includes(visibleOrder.status),
       // 转单只在「已接单、未取件」开放（后端同样只认这个状态）
       canTransfer: role === 'rider' && visibleOrder.status === 'accepted',
+      canUrge: role === 'user' && ['accepted', 'picked', 'delivering'].includes(visibleOrder.status),
       sensitiveVisible,
       observationText: visibleOrder.financialStatus === 'observation' ? `${configuredHours}小时观察期` : visibleOrder.financialStatus === 'available' ? '可提现' : ''
     })
@@ -191,6 +198,7 @@ createPage({
       const current = this.data.order || {}
       this.setData({
         sensitiveVisible: false,
+        completedObservationText: '售后观察期已结束',
         loading: false, imageLoading: false, retryingImages: false,
         pendingScreenshotCount: 0, pendingDeliveryCount: 0, failedScreenshotCount: 0, failedDeliveryCount: 0,
         deliveryImages: [],
@@ -202,6 +210,26 @@ createPage({
     const phone = this.data.role === 'rider' ? this.data.order.phone : this.data.order.riderPhone
     if (!phone) { wx.showToast({ title: '暂无电话', icon: 'none' }); return }
     wx.makePhoneCall({ phoneNumber: String(phone) })
+  },
+  urgeOrder() {
+    if (!this.data.canUrge || this.data.urging || this.data.urged) return
+    wx.showModal({
+      title: '催单提醒',
+      content: '将给接单骑手发送邮件提醒，请确认要催单吗？',
+      confirmText: '催单',
+      success: result => {
+        if (!result.confirm) return
+        this.setData({ urging: true })
+        orderApi.urgeOrder(this.id).then(() => {
+          this.setData({ urged: true })
+          wx.showToast({ title: '已发送催单提醒', icon: 'success' })
+        }).catch(error => {
+          wx.showToast({ title: String(error && error.message || '催单失败').slice(0, 20), icon: 'none' })
+        }).finally(() => {
+          if (!this.__pageUnloaded) this.setData({ urging: false })
+        })
+      }
+    })
   },
   copyPhone() {
     const phone = this.data.role === 'rider' ? this.data.order.phone : this.data.order.riderPhone
@@ -342,7 +370,7 @@ createPage({
     }})
   },
   notReceived() {
-    wx.showModal({ title: '未收到快递', content: '确认后将生成售后工单，请稍后联系客服处理', confirmColor: '#e8505b', success: result => {
+    wx.showModal({ title: this.data.isFood ? '未收到外卖' : '未收到快递', content: '确认后将生成售后工单，请稍后联系客服处理', confirmColor: '#e8505b', success: result => {
       if (!result.confirm) return
       orderApi.reportMissing(this.id).then(order => this.replaceOrder(order)).then(() => wx.navigateTo({ url: `${ROUTES.service}?orderId=${encodeURIComponent(this.id)}&scene=claim` }))
         .catch(error => wx.showToast({ title: String(error && error.message || 'REPORT_FAILED').slice(0, 20), icon: 'none' }))

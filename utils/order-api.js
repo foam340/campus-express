@@ -207,6 +207,9 @@ function cancelOrder(id) {
 }
 function confirmReceipt(id) { return request({ url: `/mini/orders/${encodeURIComponent(id)}/confirm-receipt`, method: 'POST', data: {}, idempotent: true }).then(data => data.order) }
 function reportMissing(id) { return request({ url: `/mini/orders/${encodeURIComponent(id)}/report-missing`, method: 'POST', data: {}, idempotent: true }).then(data => data.order) }
+function urgeOrder(id) {
+  return request({ url: `/mini/orders/${encodeURIComponent(id)}/urge`, method: 'POST', data: {}, idempotent: true })
+}
 
 function applyRider(payload) {
   return request({ url: '/mini/rider/applications', method: 'POST', data: payload || {}, idempotent: true }).then(data => data && data.application ? data.application : null)
@@ -269,6 +272,7 @@ function getMiniSettings(campus) {
     serviceStatus: data && data.serviceStatus === 'closed' ? 'closed' : 'open',
     serviceNotice: (data && typeof data.serviceNotice === 'string' ? data.serviceNotice : '') || '',
     observationHours: Math.max(1, Number(data && data.observationHours) || 24),
+    expressDeliveryCloseTime: data && typeof data.expressDeliveryCloseTime === 'string' ? data.expressDeliveryCloseTime : '',
     itemPricing: data && data.itemPricing && typeof data.itemPricing === 'object' ? data.itemPricing : null
   }))
 }
@@ -288,7 +292,7 @@ function submitCampusChange(payload) {
 }
 
 module.exports = {
-  listMyOrders, getPendingPickupReview, confirmPickupReview, getCurrentUser, getOrder, listCoupons, getHomeOverview, redeemCoupon, createOrder, createFoodOrder, cancelOrder, confirmReceipt, reportMissing,
+  listMyOrders, getPendingPickupReview, confirmPickupReview, getCurrentUser, getOrder, listCoupons, getHomeOverview, redeemCoupon, createOrder, createFoodOrder, cancelOrder, confirmReceipt, reportMissing, urgeOrder,
   applyRider, listRiderHall, acceptOrder, transferOrder, listRiderTasks, updateRiderStatus, getRiderWallet, requestWithdrawal,
   getPaymentSign, confirmWechatPayment, submitFeedback, getMiniSettings, updateRiderEmail, submitCampusChange,
   openUploadSession, closeUploadSession, resetUploadSessions, UPLOAD_SCOPES

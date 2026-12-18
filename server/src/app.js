@@ -15,7 +15,12 @@ const { processUrgentOrderAlerts } = require('./urgent-alert-sweep')
 const { cleanupCancelledOrders, cleanupOrphanUploads } = require('./order-cleanup')
 const { resolveIdempotencyTable, cleanupExpiredIdempotencyKeys } = require('./idempotency')
 const { URGENT_ALERT_SCAN_INTERVAL_MS } = require('./urgent-alert-rules')
-const { NEW_ORDER_RIDER_SCAN_INTERVAL_MS, processNewOrderRiderEmails } = require('./rider-notify')
+const {
+  NEW_ORDER_RIDER_SCAN_INTERVAL_MS,
+  RIDER_URGE_SCAN_INTERVAL_MS,
+  processNewOrderRiderEmails,
+  processRiderUrgeEmails
+} = require('./rider-notify')
 const { scheduleRiderDailyReminders } = require('./rider-daily-reminder')
 
 const app = express()
@@ -172,6 +177,19 @@ function scheduleRiderNotifySweep() {
   }, NEW_ORDER_RIDER_SCAN_INTERVAL_MS)
 }
 if (config.urgentEmail.enabled) scheduleRiderNotifySweep()
+
+// 用户催单邮件：接口只写 durable 队列，这里每 20 秒异步发送并记录重试结果。
+function scheduleRiderUrgeSweep() {
+  setTimeout(async () => {
+    try {
+      await processRiderUrgeEmails()
+    } catch (error) {
+      console.error(JSON.stringify({ level: 'error', message: 'rider urge email sweep failed', error: error.message }))
+    }
+    scheduleRiderUrgeSweep()
+  }, RIDER_URGE_SCAN_INTERVAL_MS)
+}
+if (config.urgentEmail.enabled) scheduleRiderUrgeSweep()
 
 // 每晚北京时间 21:00，按骑手合并提醒未送达任务；独立记录保证每天每人最多一封。
 scheduleRiderDailyReminders()

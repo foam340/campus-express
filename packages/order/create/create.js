@@ -4,6 +4,7 @@ const { checkImages } = require('../../../utils/content-security')
 const orderApi = require('../../../utils/order-api')
 const { offerCashier, offerWechatPayment, resumeCashier, suspendCashier } = require('../../../utils/xorpay-cashier')
 const { ROUTES, dormFloor, getCampusConfig } = require('../../../config/constants')
+const { getDeadline } = require('../../../utils/time')
 
 // 新版逐件计价。界面报价用于即时反馈，创建订单时以后端价格快照为准。
 // 单价 fallback 用南海价（后端 /mini/settings 未返回时的兜底）；真实价以后端为准，
@@ -118,6 +119,7 @@ createPage({
     stations: [],
     pickupStation: '',
     urgency: 'today',
+    todayDeadlineText: getDeadline('today').text,
     deliveryMode: 'downstairs',
     subtotalText: '0.00',
     discountText: '0.00',
@@ -170,10 +172,13 @@ createPage({
     this.note = ''
     this.refresh([createItem(1, 'campus')], { user })
     this.refreshCoupons(true)
-    orderApi.getMiniSettings(user.campus || 'nanhai').then(remoteSettings => {
-      store.setSettings(remoteSettings, user.campus)
+    const campus = user.campus || 'nanhai'
+    orderApi.getMiniSettings(campus).then(remoteSettings => {
+      const current = store.getUser() || {}
+      if (this.__pageUnloaded || current.id !== user.id || (current.campus || 'nanhai') !== campus) return
+      store.setSettings(remoteSettings, campus)
       const pricing = normalizePricing(remoteSettings.itemPricing)
-      this.refresh(this.data.cards, { pricing })
+      this.refresh(this.data.cards, { pricing, todayDeadlineText: getDeadline('today', remoteSettings).text })
     }).catch(() => {})
   },
   onHide() { suspendCashier(this) },
@@ -474,8 +479,8 @@ createPage({
     }
     const stationLabel = (this.data.stations.find(item => item.value === this.data.pickupStation) || {}).label || ''
     const stationLine = stationLabel ? `\n取件：${stationLabel}` : ''
-    const urgencyText = this.data.urgency === 'urgent' ? '很急 · 下单后1小时内'
-        : this.data.urgency === 'soon' ? '稍急 · 下单后4小时内' : '今天23:00前送达'
+    const urgencyText = this.data.urgency === 'today' ? this.data.todayDeadlineText
+      : `${this.data.urgency === 'urgent' ? '很急' : '稍急'} · ${getDeadline(this.data.urgency).text}`
     const deliveryLine = this.data.deliveryMode === 'door' ? '送到指定位置门口' : '送到宿舍楼下'
     wx.showModal({
       title: '确认提交订单',

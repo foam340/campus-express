@@ -4,7 +4,7 @@
   <view class="status-hero {{order.status==='completed'?'done-hero':order.status==='disputed'?'danger-hero':''}}">
     <view class="status-kicker">订单状态</view>
     <view class="status-title">{{isFood && order.status === 'picked' ? '骑手已取货' : order.statusText}}</view>
-    <view class="status-sub">{{(order.status==='unpaid' ? '支付处理中，请稍候…' : order.status==='waiting' ? '订单已进入接单大厅' : order.status==='delivered' ? '等待用户确认收货' : order.status==='completed' ? (order.observationHours+'小时内可申请理赔') : ((order.deliveryDeadline || order.deadline))+' 前送达')}}</view>
+    <view class="status-sub">{{order.status==='unpaid' ? '支付处理中，请稍候…' : order.status==='waiting' ? '订单已进入接单大厅' : order.status==='delivered' ? '等待用户确认收货' : order.status==='completed' ? completedObservationText : order.status==='cancelled' || order.status==='disputed' ? '' : deliveryDeadlineText}}</view>
     <view wx:if="{{order.afterSale}}" class="after-pill">{{order.afterSale}}{{order.exceptionText?' · '+order.exceptionText:''}}</view>
     <view wx:if="{{role==='rider' && observationText}}" class="after-pill">{{observationText}}</view>
     <view wx:if="{{order.refundStatusText}}" class="after-pill">{{order.refundStatusText}}{{order.refundAmount?' · ¥'+order.refundAmount:''}}</view>
@@ -41,7 +41,7 @@
       </view>
     </block>
     <view wx:elif="{{!isFood}}" class="info-row"><text>大件</text><text>{{order.isLarge ? ('是（已含大件附加费）') : '否'}}</text></view>
-    <view class="info-row"><text>送达时限</text><text>{{(order.deliveryDeadline || order.deadline)}}</text></view>
+    <view class="info-row"><text>送达时限</text><text>{{deliveryDeadlineText}}</text></view>
     <view class="info-row"><text>{{isFood ? '取餐点' : (order.campus === 'shipai' ? '取件驿站' : '取件地点')}}</text><text>{{isFood ? (order.food.pickupLocation || order.food.pickupPointLabel || '—') : (order.campus === 'shipai' ? (order.pickupStationText || '—') : (order.pickupScopeText || '—'))}}</text></view>
     <block wx:if="{{isFood}}">
       <view class="info-row"><text>取餐识别信息</text><text>{{sensitiveVisible ? (order.food.pickupCode || '—') : '接单后可见'}}</text></view>
@@ -124,7 +124,8 @@
       <view wx:elif="{{order.status==='waiting'}}" class="danger-btn" bindtap="cancelWaiting">取消订单</view>
       <view wx:elif="{{order.status==='delivered'}}" class="primary-btn" bindtap="confirmReceipt">确认收货</view>
       <view wx:elif="{{order.status==='disputed'}}" class="secondary-btn" bindtap="service">查看客服联系方式</view>
-      <view wx:elif="{{order.status==='completed'}}" class="secondary-btn" bindtap="service">24小时内申请理赔</view>
+      <view wx:elif="{{order.status==='completed'}}" class="secondary-btn" bindtap="service">联系售后</view>
+      <view wx:if="{{canUrge}}" class="secondary-btn urge-btn {{urging || urged ? 'disabled-btn' : ''}}" bindtap="urgeOrder">{{urging ? '正在发送…' : urged ? '已催单' : '催单'}}</view>
       <view wx:if="{{order.status==='delivered'}}" class="text-action danger-text" bindtap="notReceived">{{isFood ? '没有收到外卖' : '没有收到快递'}}</view>
       <view wx:if="{{canRequestCancel}}" class="text-action" bindtap="requestCancel">申请取消 / 联系客服</view>
     </block>

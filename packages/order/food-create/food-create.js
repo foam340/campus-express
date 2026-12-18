@@ -6,7 +6,7 @@ const orderApi = require('../../../utils/order-api')
 const { offerCashier, offerWechatPayment, resumeCashier, suspendCashier } = require('../../../utils/xorpay-cashier')
 const { checkImages } = require('../../../utils/content-security')
 const { ROUTES } = require('../../../config/constants')
-const { FOOD_PICKUP_POINTS, FOOD_BUILDING_9_FEE, FOOD_DOOR_FEE, FOOD_DELIVERY_MINUTES, FOOD_MAX_PICKUP_IMAGES, isFoodBuilding9, resolveFoodPickupLocation } = require('../../../config/food')
+const { FOOD_PICKUP_POINTS, FOOD_BUILDING_9_FEE, FOOD_DORM_DOWNSTAIRS_DOOR_FEE, FOOD_DELIVERY_MINUTES, FOOD_MAX_PICKUP_IMAGES, isFoodBuilding9, resolveFoodPickupLocation, getFoodDoorFee, isSameBuildingPickupLocation } = require('../../../config/food')
 
 const SAME_DOWNSTAIRS_MESSAGE = '宿舍楼下取餐仅支持送到宿舍门口'
 
@@ -51,6 +51,8 @@ createPage({
     pickupPoints: [],
     pickup: '',
     pickupLocation: '',
+    pickupLocationOptions: [],
+    selectedPickupLocation: '',
     pickupImages: [],
     maxPickupImages: FOOD_MAX_PICKUP_IMAGES,
     pickupInfo: '',
@@ -59,7 +61,7 @@ createPage({
     baseFeeText: '0.00',
     buildingFeeText: '0.00',
     buildingFeeVisible: false,
-    doorOptionFeeText: money(FOOD_DOOR_FEE),
+    doorOptionFeeText: money(FOOD_DORM_DOWNSTAIRS_DOOR_FEE),
     doorFeeVisible: false,
     totalText: '0.00',
     canSubmit: false,
@@ -138,8 +140,22 @@ createPage({
     const point = this.data.pickupPoints.find(item => item.value === this.data.pickup)
     const baseFee = point ? point.fee : 0
     const buildingFee = point && point.value !== 'dorm_downstairs' && isFoodBuilding9(user.building) ? FOOD_BUILDING_9_FEE : 0
-    const pickupLocation = this.data.pickup === 'dorm_downstairs' ? resolveFoodPickupLocation(user.building) : ''
-    const doorFee = point && !this.data.noUpstairs ? FOOD_DOOR_FEE : 0
+    let pickupLocation = ''
+    let pickupLocationOptions = []
+    let selectedPickupLocation = ''
+    if (this.data.pickup === 'dorm_downstairs') {
+      pickupLocation = resolveFoodPickupLocation(user.building)
+      const ownDownstairs = `${user.building}楼下`
+      pickupLocationOptions = pickupLocation && isSameBuildingPickupLocation(user.building, pickupLocation)
+        ? [{ value: pickupLocation, label: pickupLocation }]
+        : [{ value: pickupLocation, label: pickupLocation }, { value: ownDownstairs, label: ownDownstairs }]
+      selectedPickupLocation = pickupLocationOptions.some(item => item.value === this.data.selectedPickupLocation)
+        ? this.data.selectedPickupLocation
+        : pickupLocation
+      pickupLocation = selectedPickupLocation
+    }
+const doorOptionFee = point ? getFoodDoorFee(point.value, user.building, user.room) : FOOD_DORM_DOWNSTAIRS_DOOR_FEE
+    const doorFee = point && !this.data.noUpstairs ? doorOptionFee : 0
     const beforeCoupon = baseFee + buildingFee + doorFee
     const now = Date.now()
     const coupons = this.data.coupons || []
@@ -167,6 +183,7 @@ createPage({
       baseFeeText: money(baseFee),
       buildingFeeText: money(buildingFee),
       buildingFeeVisible: buildingFee > 0,
+      doorOptionFeeText: money(doorOptionFee),
       doorFeeVisible: doorFee > 0,
       totalText: money(total),
       couponDiscountText: money(couponDiscount),
@@ -176,6 +193,8 @@ createPage({
       couponRowText: selectedCoupon ? `已优惠 ¥${money(couponDiscount)}` : (eligibleCoupons.length ? `${eligibleCoupons.length}张可用` : (this.data.couponsLoaded ? '暂无可用' : '正在加载')),
       couponOptions,
       pickupLocation,
+      pickupLocationOptions,
+      selectedPickupLocation,
       canSubmit
     })
     this.measureScrollRange()
@@ -226,6 +245,13 @@ createPage({
     } else {
       this.setData({ pickup: value })
     }
+    this.recompute()
+  },
+  selectPickupLocation(event) {
+    if (this.data.submitting) return
+    const value = String(event.currentTarget.dataset.value || '')
+    if (!this.data.pickupLocationOptions.some(item => item.value === value)) return
+    this.setData({ selectedPickupLocation: value })
     this.recompute()
   },
   choosePickupImage() {

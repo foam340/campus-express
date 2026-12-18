@@ -2,7 +2,7 @@ const assert = require('assert')
 const { calculatePrice } = require('../utils/pricing')
 const { validateRegistration } = require('../utils/validators')
 const { paginate } = require('../utils/pagination')
-const { getAvailability, getDeadline } = require('../utils/time')
+const { getAvailability, getDeadline, formatDeliveryDeadline, formatBeijingDeadline } = require('../utils/time')
 const { DEFAULT_SETTINGS } = require('../config/business')
 const { DORM_BUILDINGS, BUSINESS, dormFloor } = require('../config/constants')
 const {
@@ -76,8 +76,8 @@ function testPricing() {
   assert.strictEqual(DEFAULT_SETTINGS.toDoorFee, 1)
   assert.strictEqual(DEFAULT_SETTINGS.building9Surcharge, 1)
   assert.strictEqual(DEFAULT_SETTINGS.buildingSurcharge, 0.5)
-  // 下单时间窗 08:00–20:00；送达截止另算 23:00，20:00 后停止接单以留出处理存量订单的时间
-  assert.strictEqual(DEFAULT_SETTINGS.openTime, '08:00')
+  // 快递下单时间与配送截止是独立设置。
+  assert.strictEqual(DEFAULT_SETTINGS.openTime, '07:30')
   assert.strictEqual(DEFAULT_SETTINGS.closeTime, '23:00')
   assert.strictEqual(DEFAULT_SETTINGS.cutoffHour, 20)
 }
@@ -214,10 +214,10 @@ function testRiderLevels() {
 }
 
 function testValidation() {
-  assert.strictEqual(validateRegistration({ name: '小林', phone: '19900000001', building: '9栋', room: '123' }), '')
-  assert.strictEqual(validateRegistration({ name: '小林', phone: '19900000001', building: '25号楼', room: '123' }), '')
-  assert.match(validateRegistration({ name: '小林', phone: '19900000001', building: 'A栋', room: '123' }), /宿舍楼/)
-  assert.match(validateRegistration({ name: '小林', phone: '19900000001', building: '25栋', room: '123' }), /宿舍楼/)
+  assert.strictEqual(validateRegistration({ name: '小林', phone: '13000000000', building: '9栋', room: '123' }), '')
+  assert.strictEqual(validateRegistration({ name: '小林', phone: '13000000000', building: '25号楼', room: '123' }), '')
+  assert.match(validateRegistration({ name: '小林', phone: '13000000000', building: 'A栋', room: '123' }), /宿舍楼/)
+  assert.match(validateRegistration({ name: '小林', phone: '13000000000', building: '25栋', room: '123' }), /宿舍楼/)
   assert.match(validateRegistration({ name: '', phone: '123', building: 'Z栋', room: '1' }), /称呼/)
 }
 
@@ -267,7 +267,7 @@ async function testRegistrationCampusFallback() {
     await new Promise(resolve => setImmediate(resolve))
     const { page, sheets, registrations, destinations } = run
     page.inputName({ detail: { value: '小林' } })
-    page.inputPhone({ detail: { value: '19900000016' } })
+    page.inputPhone({ detail: { value: '13800000000' } })
     page.inputRoom({ detail: { value: '421' } })
     page.toggleAgree()
     page.enter()
@@ -424,24 +424,28 @@ function testPagination() {
 }
 
 function testTimeRules() {
-  const beforeOpen = new Date(2026, 6, 14, 6, 30)
-  const justBeforeOpen = new Date(2026, 6, 14, 7, 30)
-  const morning = new Date(2026, 6, 14, 8, 30)
-  const night = new Date(2026, 6, 14, 21, 30)
-  // 窗口 08:00–20:00：「很急」「今天」共用同一窗口，8 点前两档都不可选
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, beforeOpen).urgent, false)
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, beforeOpen).today, false)
-  assert.match(getAvailability(DEFAULT_SETTINGS, beforeOpen).reason, /08:00/)
-  // 07:30 是本次窗口上移新增的边界：旧窗口 07:00 起算时它是可下单的，现在必须被挡住
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, justBeforeOpen).urgent, false)
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, justBeforeOpen).today, false)
-  assert.match(getAvailability(DEFAULT_SETTINGS, justBeforeOpen).reason, /08:00/)
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, morning).urgent, true)
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, morning).today, true)
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, night).today, false)
-  assert.strictEqual(getAvailability(DEFAULT_SETTINGS, night).urgent, false)
-  assert.strictEqual(getDeadline('urgent', DEFAULT_SETTINGS, morning).text, '接单后1小时')
-  assert.match(getDeadline('today', DEFAULT_SETTINGS, morning).text, /^今天/)
+  const at = clock => new Date(`2026-07-14T${clock}:00+08:00`)
+  for (const [clock, available] of [['07:29', false], ['07:30', true], ['19:59', true], ['20:00', false]]) {
+    const result = getAvailability(DEFAULT_SETTINGS, at(clock))
+    assert.strictEqual(result.urgent, available)
+    assert.strictEqual(result.today, available)
+  }
+  const shipai = { ...DEFAULT_SETTINGS, cutoffHour: 19, expressDeliveryCloseTime: '22:30' }
+  assert.strictEqual(getAvailability(shipai, at('18:59')).today, true)
+  assert.strictEqual(getAvailability(shipai, at('19:00')).today, false)
+  assert.deepStrictEqual(getDeadline('urgent', shipai, at('12:00')), { text: '下单后 1 小时内', timestamp: +at('13:00') })
+  assert.deepStrictEqual(getDeadline('today', shipai, at('12:00')), { text: '今天 22:30 前', timestamp: +at('22:30') })
+  assert.strictEqual(getDeadline('today', DEFAULT_SETTINGS).timestamp, 0, 'No display guess when the per-campus setting is absent')
+  const deadlineAt = +at('12:40')
+  for (const [orderType, urgency] of [['food', 'today'], ['express', 'urgent'], ['express', 'soon'], ['express', 'today']]) {
+    const order = { orderType, urgency, deadlineAt, deadline: '今天 23:00', acceptedAtMs: +at('12:25') }
+    assert.strictEqual(formatDeliveryDeadline(order, at('12:25')), '12:40 前送达')
+    assert.strictEqual(formatDeliveryDeadline(order, new Date('2026-07-15T00:01:00+08:00')), '7月14日 12:40 前送达')
+  }
+  assert.strictEqual(formatDeliveryDeadline({ orderType: 'food' }, at('12:25')), '下单后 30 分钟内送达（具体时间未记录）')
+  assert.strictEqual(formatDeliveryDeadline({ urgency: 'urgent', deadline: '接单后 1 小时' }, at('12:25')), '下单后 1 小时内送达（具体时间未记录）')
+  assert.strictEqual(formatDeliveryDeadline({ urgency: 'today', deadline: '今天 23:00' }, at('12:25')), '未记录具体送达时间')
+  assert.strictEqual(formatBeijingDeadline(Date.parse('2027-01-01T00:10:00+08:00'), Date.parse('2026-12-31T23:50:00+08:00')), '2027年1月1日 00:10')
 }
 
 function testPaymentMoney() {
@@ -477,15 +481,15 @@ function testUrgentAlertRules() {
     { order: '12345678', building: '7栋 异常值', minutes: '30' }
   )
   const email = buildUrgentAlertEmail(
-    { id: 'KD12345678', building: '1栋', phone: '19900000016', room: '9999' },
-    'https://admin.example.invalid'
+    { id: 'KD12345678', building: '1栋', phone: '13800000000', room: '9999' },
+    'https://admin.example.edu'
   )
   assert.match(email.subject, /12345678/)
   assert.doesNotMatch(email.subject, /KD12345678/)
   assert.match(email.text, /30 分钟/)
   assert.match(email.text, /1栋/)
-  assert.match(email.text, /https:\/\/admin\.example\.invalid/)
-  assert.doesNotMatch(email.text, /19900000016|9999/)
+  assert.match(email.text, /https:\/\/admin\.example\.edu/)
+  assert.doesNotMatch(email.text, /13800000000|9999/)
   assert.strictEqual(hasCompletedPayment({ paid_amount: 5, original_price: 5, coupon_discount: 0 }), true)
   assert.strictEqual(hasCompletedPayment({ paid_amount: 0, original_price: 2, coupon_discount: 2 }), true)
   assert.strictEqual(hasCompletedPayment({ paid_amount: 0, original_price: 5, coupon_discount: 2 }), false)

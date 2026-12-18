@@ -13,7 +13,9 @@ const FOOD_CLOSE_TIME = '20:00'
 const FOOD_DELIVERY_MINUTES = 30
 const FOOD_MAX_PICKUP_IMAGES = 3
 const FOOD_BUILDING_9_FEE = 0.5
-const FOOD_DOOR_FEE = 0.5
+const FOOD_LOW_FLOOR_DOOR_FEE = 0.5
+const FOOD_HIGH_FLOOR_DOOR_FEE = 1
+const FOOD_DORM_DOWNSTAIRS_DOOR_FEE = 1
 // 抽成沿用南海快递 10%；实际以 platform_settings.commission_rate 为准，此处仅作兜底语义记录。
 const FOOD_COMMISSION_RATE = 10
 
@@ -59,6 +61,34 @@ function resolveFoodPickupLocation(building) {
   return FOOD_DORM_PICKUP_MAP[key] || ''
 }
 
+function foodRoomFloor(room) {
+  const match = String(room || '').trim().match(/^([1-9])/)
+  return match ? Number(match[1]) : 0
+}
+
+function getFoodDoorFee(pickupPoint, building, room) {
+  if (pickupPoint === 'dorm_downstairs') return FOOD_DORM_DOWNSTAIRS_DOOR_FEE
+  if (isFoodBuilding9(building)) return FOOD_LOW_FLOOR_DOOR_FEE
+  return foodRoomFloor(room) >= 4 ? FOOD_HIGH_FLOOR_DOOR_FEE : FOOD_LOW_FLOOR_DOOR_FEE
+}
+
+function isSameBuildingPickupLocation(building, location) {
+  const normalized = normalizedBuilding(building)
+  return String(location || '').includes(`${normalized}栋`)
+}
+
+function getFoodPickupLocationOptions(building) {
+  const defaultLocation = resolveFoodPickupLocation(building)
+  if (!defaultLocation) return []
+  if (isSameBuildingPickupLocation(building, defaultLocation)) return [defaultLocation]
+  return [defaultLocation, `${formatFoodBuilding(building)}楼下`]
+}
+
+function formatFoodBuilding(building) {
+  const normalized = normalizedBuilding(building)
+  return normalized === '25' ? '25号楼' : `${normalized}栋`
+}
+
 function isFoodCampus(campus) {
   return String(campus || '').trim() === 'nanhai'
 }
@@ -73,13 +103,19 @@ module.exports = {
   FOOD_DELIVERY_MINUTES,
   FOOD_MAX_PICKUP_IMAGES,
   FOOD_BUILDING_9_FEE,
-  FOOD_DOOR_FEE,
+  FOOD_LOW_FLOOR_DOOR_FEE,
+  FOOD_HIGH_FLOOR_DOOR_FEE,
+  FOOD_DORM_DOWNSTAIRS_DOOR_FEE,
   FOOD_COMMISSION_RATE,
   FOOD_PICKUP_POINTS,
   FOOD_DORM_PICKUP_MAP,
   normalizedBuilding,
   isFoodBuilding9,
   resolveFoodPickupLocation,
+  foodRoomFloor,
+  getFoodDoorFee,
+  isSameBuildingPickupLocation,
+  getFoodPickupLocationOptions,
   isFoodCampus,
   getFoodPickupPoint
 }

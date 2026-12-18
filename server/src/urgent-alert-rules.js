@@ -15,9 +15,10 @@ function buildUrgentAlertDetails(order) {
 
 function buildUrgentAlertEmail(order, adminUrl) {
   const details = buildUrgentAlertDetails(order)
+  const orderTypeLabel = order && order.order_type === 'food' ? '外卖' : '快递'
   const safeAdminUrl = String(adminUrl || '').replace(/[\r\n]/g, '').slice(0, 300)
   return {
-    subject: `[校园代拿] 很急订单 ${details.order} 等待超时`,
+    subject: `【校园递小帮-${orderTypeLabel}】 很急订单 ${details.order} 等待超时`,
     text: [
       `很急订单 ${details.order} 已等待 ${details.minutes} 分钟无人接单。`,
       `收货楼栋：${details.building}`,

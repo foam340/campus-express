@@ -23,7 +23,13 @@ const { uploadMiddleware, persistUpload, deleteUpload } = require('../uploads')
 const { ensureThumbnail } = require('../thumbnail')
 const { cancelLockedOrder, cancelUserOrder, processRefundByOrderId } = require('../payment-refunds')
 const { queueUrgentOrderAlert, skipUrgentOrderAlert, requeueUrgentOrderAlert } = require('../urgent-alert-queue')
-const { queueNewOrderRiderEmail, skipNewOrderRiderEmail, requeueNewOrderRiderEmail, notifyWithdrawalRequest } = require('../rider-notify')
+const {
+  queueNewOrderRiderEmail,
+  queueRiderUrgeEmail,
+  skipNewOrderRiderEmail,
+  requeueNewOrderRiderEmail,
+  notifyWithdrawalRequest
+} = require('../rider-notify')
 const { observationEndsAt, observationHours, riderPrivateVisible } = require('../order-privacy')
 const { EXPERIENCE_PER_COMPLETED_ORDER, getRiderProgress } = require('../rider-level')
 const {
@@ -60,7 +66,7 @@ const {
   FOOD_DELIVERY_MINUTES,
   FOOD_MAX_PICKUP_IMAGES,
   getFoodPickupPoint,
-  resolveFoodPickupLocation,
+  getFoodPickupLocationOptions,
   isFoodCampus
 } = require('../food-config')
 const { calculateFoodPrice } = require('../food-pricing')
@@ -392,12 +398,26 @@ function unixMilliseconds(value) {
   return value instanceof Date ? value.getTime() : Date.parse(value) || 0
 }
 
+function deadlineMilliseconds(value) {
+  // MySQL DATETIME values are stored in UTC. mysql2 normally returns a Date;
+  // treat a timezone-less DATETIME string as UTC too, independent of the host.
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/.test(value)
+    ? unixMilliseconds(`${value.replace(' ', 'T')}Z`) : unixMilliseconds(value)
+}
+
 function createOrderId() {
   const now = new Date()
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
   }).formatToParts(now).reduce((result, item) => Object.assign(result, { [item.type]: item.value }), {})
   return `KD${parts.year}${parts.month}${parts.day}${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+}
+
+function formatBeijingTime(value) {
+  return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false
+  }).format(new Date(value))
 }
 
 function parseItemDetails(value) {
@@ -498,7 +518,7 @@ function mapOrder(row, options = {}) {
     paidAmount: Number(row.paid_amount) || 0,
     riderName: row.rider_name || '',
     riderPhone: options.includeRiderPhone ? (row.rider_phone || '') : '',
-    deadlineAt: unixMilliseconds(row.deadline_at),
+    deadlineAt: deadlineMilliseconds(row.deadline_at),
     deadline: isFood ? '下单后 30 分钟送达' : (row.deadline_text || deadlineText(row.urgency, row.close_time)),
     // 保留旧包使用的 deadline；新包展示从下单起算的时限。
     deliveryDeadline: isFood ? '下单后 30 分钟送达'
@@ -549,13 +569,13 @@ function formatCloseTime(value) {
 }
 
 function deadlineText(urgency, closeTime) {
-  if (urgency === 'urgent') return '接单后 1 小时'
+  if (urgency === 'urgent') return '下单后 1 小时'
   if (urgency === 'soon') return '下单后 4 小时'
   const close = formatCloseTime(closeTime)
   return urgency === 'tomorrow' ? `明天 ${close}` : `今天 ${close}`
 }
 
-// 计算订单预订送达时间的 UTC 时间戳（存库用，供「超时未接单自动退款」判断）
+// 计算订单预订送达时间，以 UTC 保存；已支付待接单不会因此自动退款。
 function computeDeadlineAt(urgency, closeTime) {
   const now = Date.now()
   if (urgency === 'urgent' || urgency === 'soon') {
@@ -759,7 +779,7 @@ async function readServiceStatus(executor = pool) {
 
 async function readMiniSettings(executor = pool, campus = 'nanhai') {
   const [rows] = await executor.execute(
-    `SELECT service_status, service_notice, observation_hours, item_pricing_version, new_app_guest_browse,
+    `SELECT service_status, service_notice, observation_hours, item_pricing_version, new_app_guest_browse, close_time,
             item_small_campus_price, item_small_off_campus_price,
             item_medium_campus_price, item_medium_off_campus_price,
             item_large_campus_price, item_large_off_campus_price,
@@ -779,6 +799,7 @@ async function readMiniSettings(executor = pool, campus = 'nanhai') {
     serviceStatus: item.service_status === 'closed' ? 'closed' : 'open',
     serviceNotice: item.service_notice || '',
     observationHours: observationHours(item.observation_hours),
+    expressDeliveryCloseTime: formatCloseTime(item.close_time),
     itemPricing: {
       version: [2, ITEMIZED_PRICING_CURRENT_VERSION].includes(Number(item.item_pricing_version))
         ? ITEMIZED_PRICING_CURRENT_VERSION : Math.max(1, Math.floor(Number(item.item_pricing_version) || 1)),
@@ -816,6 +837,7 @@ function readFoodOrderInput(body) {
     noUpstairs: Object.hasOwn(body, 'noUpstairs') ? validate.boolean(body.noUpstairs, '楼下送达') : false,
     note: validate.string(body && body.note, '备注', { max: 100 }),
     couponId: validate.string(body && body.couponId, '优惠券', { max: 32 }),
+    pickupLocation: validate.string(body && body.pickupLocation, '取餐位置', { max: 100 }),
     quotedTotal,
     uploadIds
   }
@@ -832,11 +854,12 @@ async function createFoodOrder(request, response, campus, cnMinutes) {
       throw new HttpError(409, '请先完善新校区收货地址', 'PROFILE_ADDRESS_REQUIRED')
     }
     const pickupPoint = getFoodPickupPoint(input.pickupPoint)
-    const pickupLocation = input.pickupPoint === 'dorm_downstairs' ? resolveFoodPickupLocation(request.miniUser.building) : ''
-    if (input.pickupPoint === 'dorm_downstairs' && !pickupLocation) throw new HttpError(400, '该楼栋暂未配置楼下取餐位置', 'FOOD_PICKUP_LOCATION_UNKNOWN')
+    const pickupLocationOptions = input.pickupPoint === 'dorm_downstairs' ? getFoodPickupLocationOptions(request.miniUser.building) : []
+    if (input.pickupPoint === 'dorm_downstairs' && !pickupLocationOptions.length) throw new HttpError(400, '该楼栋暂未配置楼下取餐位置', 'FOOD_PICKUP_LOCATION_UNKNOWN')
+    const pickupLocation = pickupLocationOptions.includes(input.pickupLocation) ? input.pickupLocation : pickupLocationOptions[0]
     const [settingsRows] = await connection.execute('SELECT commission_rate FROM platform_settings WHERE campus = ? LIMIT 1', [campus])
     if (!settingsRows.length) throw new HttpError(503, '平台设置尚未初始化', 'SETTINGS_NOT_INITIALIZED')
-    const pricing = calculateFoodPrice(pickupPoint, request.miniUser.building, settingsRows[0], input.noUpstairs)
+    const pricing = calculateFoodPrice(pickupPoint, request.miniUser.building, settingsRows[0], request.miniUser.room, input.noUpstairs)
     const placeholders = input.uploadIds.map(() => '?').join(',')
     const [uploads] = await connection.execute(
       `SELECT id FROM order_uploads WHERE user_id = ? AND kind = 'pickup' AND status = 'uploaded' AND id IN (${placeholders}) FOR UPDATE`,
@@ -1540,6 +1563,58 @@ router.post('/orders/:id/report-missing', authenticateMini, requireMiniIdempoten
     return findOrder(connection, orderId)
   })
   return sendIdempotent(request, response, { order: mapOrder(order, { includePrivate: true, includeRiderPhone: true }) })
+}))
+
+const RIDER_URGE_ALLOWED_STATUSES = Object.freeze(['accepted', 'picked', 'delivering'])
+const RIDER_URGE_MAX_COUNT = 3
+const RIDER_URGE_COOLDOWN_MINUTES = 10
+
+router.post('/orders/:id/urge', authenticateMini, requireMiniIdempotency, asyncRoute(async (request, response) => {
+  const orderId = validate.string(request.params.id, '订单编号', { min: 8, max: 32 })
+  const result = await transaction(async connection => {
+    const order = await findOrder(connection, orderId, true)
+    if (!order || !hasUserAccess(order, request.miniUser.id)) throw new HttpError(404, '订单不存在', 'ORDER_NOT_FOUND')
+    if (!RIDER_URGE_ALLOWED_STATUSES.includes(order.status)) {
+      throw new HttpError(409, '当前订单状态不能催单', 'ORDER_CANNOT_URGE')
+    }
+    if (!order.rider_id) throw new HttpError(409, '订单尚未由骑手接单', 'ORDER_RIDER_NOT_ASSIGNED')
+    const [riderRows] = await connection.execute(
+      "SELECT email FROM riders WHERE id = ? AND status = 'approved' AND email IS NOT NULL AND email <> '' LIMIT 1",
+      [order.rider_id]
+    )
+    if (!riderRows[0]) throw new HttpError(409, '骑手暂未填写通知邮箱', 'RIDER_URGE_EMAIL_MISSING')
+    const [historyRows] = await connection.execute(
+      `SELECT COUNT(*) AS total,
+              DATE_FORMAT(DATE_ADD(MAX(created_at), INTERVAL ? MINUTE), '%Y-%m-%d %H:%i') AS next_urge_at
+         FROM order_notifications
+        WHERE order_id = ? AND notification_type LIKE 'rider_urge_email_%'`,
+      [RIDER_URGE_COOLDOWN_MINUTES, orderId]
+    )
+    const history = historyRows[0] || { total: 0 }
+    const total = Number(history.total) || 0
+    if (total >= RIDER_URGE_MAX_COUNT) throw new HttpError(409, '该订单最多催单3次', 'RIDER_URGE_LIMIT_REACHED')
+    if (total > 0) {
+      const [cooldownRows] = await connection.execute(
+        `SELECT DATE_ADD(MAX(created_at), INTERVAL ? MINUTE) > UTC_TIMESTAMP() AS cooling
+           FROM order_notifications
+          WHERE order_id = ? AND notification_type LIKE 'rider_urge_email_%'`,
+        [RIDER_URGE_COOLDOWN_MINUTES, orderId]
+      )
+      if (Number(cooldownRows[0] && cooldownRows[0].cooling)) {
+        throw new HttpError(429, '催单间隔需满10分钟，请稍后再试', 'RIDER_URGE_COOLDOWN')
+      }
+    }
+    const notificationId = await queueRiderUrgeEmail(connection, orderId)
+    if (!notificationId) throw new HttpError(409, '催单邮件服务未启用', 'RIDER_URGE_EMAIL_DISABLED')
+    return {
+      urged: true,
+      remainingCount: RIDER_URGE_MAX_COUNT - total - 1,
+      nextUrgeAt: total + 1 < RIDER_URGE_MAX_COUNT
+        ? formatBeijingTime(Date.now() + RIDER_URGE_COOLDOWN_MINUTES * 60 * 1000)
+        : ''
+    }
+  })
+  return sendIdempotent(request, response, result, 201)
 }))
 
 router.post('/rider/orders/:id/status', authenticateMini, requireMiniIdempotency, asyncRoute(async (request, response) => {

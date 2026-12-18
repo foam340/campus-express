@@ -30,6 +30,7 @@ function harness({ role = 'rider' } = {}) {
   }
   let fetchOrder = () => Promise.resolve({ order: serverOrder })
   const files = new Set(), downloads = [], toasts = [], timers = new Map()
+  const modals = []
   const token = crypto.randomBytes(24).toString('hex')
   const wx = {
     downloadFile(options) { downloads.push(options) },
@@ -37,7 +38,8 @@ function harness({ role = 'rider' } = {}) {
       accessSync(file) { if (!files.has(file)) throw new Error('File missing') },
       unlink({ filePath }) { files.delete(filePath) }
     }),
-    showToast(value) { toasts.push(value.title) }
+    showToast(value) { toasts.push(value.title) },
+    showModal(value) { modals.push(value) }
   }
   const privateFiles = load('utils/private-file.js', {
     '../config/index': { apiBaseUrl: 'https://example.invalid' }, './session': { getAccessToken: () => token }
@@ -69,7 +71,7 @@ function harness({ role = 'rider' } = {}) {
     }
   }
   return {
-    page, downloads, toasts, finish, get requests() { return requestCount }, get cached() { return cached },
+    page, downloads, toasts, modals, finish, get requests() { return requestCount }, get cached() { return cached },
     setOrder(value) { serverOrder = { ...serverOrder, ...value } },
     setFetch(value) { fetchOrder = value },
     expirePrivacy() {
@@ -201,12 +203,31 @@ async function testEmpty() {
   assert.equal(empty.page.data.failedDeliveryCount, 0)
   assert.equal(empty.page.retryImages(), undefined)
 }
+async function testOrderWording() {
+  for (const [orderType, modalTitle] of [['food', '未收到外卖'], ['express', '未收到快递']]) {
+    const h = harness({ role: 'user' })
+    h.setOrder({ orderType, status: 'delivered', screenshots: [] })
+    await h.page.refresh()
+    h.page.notReceived()
+    assert.equal(h.modals.at(-1).title, modalTitle)
+  }
+  const h = harness({ role: 'user' })
+  const { formatBeijingDeadline } = require('../utils/time')
+  const observationEndsAt = Date.now() + 36 * 3600000
+  h.setOrder({ status: 'completed', observationHours: 36, observationEndsAt, screenshots: [] })
+  await h.page.refresh()
+  assert.equal(h.page.data.completedObservationText, `售后观察至 ${formatBeijingDeadline(observationEndsAt)}`)
+  h.setOrder({ observationEndsAt: Date.now() - 10000 })
+  await h.page.refresh()
+  assert.equal(h.page.data.completedObservationText, '售后观察期已结束')
+}
 async function main() {
   await testFailureAndRetry()
   await testPartialSuccessAndSourceChanges()
   await testPermissionAndNetworkFailures()
   await testStaleLoadsAndPrivacy()
   await testEmpty()
-  console.log('Order image retries passed: partial failures, cached successes, permissions, stale responses, privacy expiry')
+  await testOrderWording()
+  console.log('Order detail checks passed: partial image failures, retries, privacy expiry, observation deadline and missing-order titles')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

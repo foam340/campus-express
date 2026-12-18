@@ -38,7 +38,7 @@ async function claimAlert(notificationId) {
 
     // 与抢单、取消保持相同的加锁顺序：先订单，后提醒任务。
     const [orderRows] = await connection.execute(
-      `SELECT id, urgency, status, rider_id, building, paid_amount, original_price, coupon_discount
+      `SELECT id, order_type, urgency, status, rider_id, building, paid_amount, original_price, coupon_discount
          FROM orders WHERE id = ? LIMIT 1 FOR UPDATE`,
       [orderId]
     )
@@ -103,6 +103,7 @@ async function claimAlert(notificationId) {
     return {
       id: notificationId,
       orderId: order.id,
+      orderType: order.order_type,
       building: formatDormBuilding(order.building, order.campus) || '未知',
       attempts: Number(notification.attempts) + 1
     }
@@ -228,7 +229,7 @@ async function processUrgentOrderAlerts(limit = 20) {
     try {
       const result = await sendUrgentOrderEmail(
         alert.orderId,
-        buildUrgentAlertEmail({ id: alert.orderId, building: alert.building }, config.adminCorsOrigin)
+        buildUrgentAlertEmail({ id: alert.orderId, building: alert.building, order_type: alert.orderType }, config.adminCorsOrigin)
       )
       await finishProviderResult(alert, result)
     } catch (error) {

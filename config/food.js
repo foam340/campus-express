@@ -8,7 +8,9 @@ const FOOD_CLOSE_TIME = '20:00'
 const FOOD_DELIVERY_MINUTES = 30
 const FOOD_MAX_PICKUP_IMAGES = 3
 const FOOD_BUILDING_9_FEE = 0.5
-const FOOD_DOOR_FEE = 0.5
+const FOOD_LOW_FLOOR_DOOR_FEE = 0.5
+const FOOD_HIGH_FLOOR_DOOR_FEE = 1
+const FOOD_DORM_DOWNSTAIRS_DOOR_FEE = 1
 
 // 取餐点：value 为稳定标识；area inside/outside/dorm（dorm = 按收货楼栋映射）；fee 为取餐后送到普通楼栋楼下的每单基础费（元）。
 const FOOD_PICKUP_POINTS = [
@@ -42,6 +44,22 @@ function isFoodBuilding9(building) {
   return String(building || '').trim().replace(/栋$/, '') === '9'
 }
 
+function foodRoomFloor(room) {
+  const match = String(room || '').trim().match(/^([1-9])/)
+  return match ? Number(match[1]) : 0
+}
+
+function getFoodDoorFee(pickupPoint, building, room) {
+  if (pickupPoint === 'dorm_downstairs') return FOOD_DORM_DOWNSTAIRS_DOOR_FEE
+  if (isFoodBuilding9(building)) return FOOD_LOW_FLOOR_DOOR_FEE
+  return foodRoomFloor(room) >= 4 ? FOOD_HIGH_FLOOR_DOOR_FEE : FOOD_LOW_FLOOR_DOOR_FEE
+}
+
+function isSameBuildingPickupLocation(building, location) {
+  const normalized = String(building || '').trim().replace(/(?:号楼|号栋|栋)$/u, '')
+  return String(location || '').includes(`${normalized}栋`)
+}
+
 // 「您宿舍楼下」按楼栋解析后的实际取餐位置；未命中映射返回空串。
 function resolveFoodPickupLocation(building) {
   const key = String(building || '').trim()
@@ -54,9 +72,14 @@ module.exports = {
   FOOD_DELIVERY_MINUTES,
   FOOD_MAX_PICKUP_IMAGES,
   FOOD_BUILDING_9_FEE,
-  FOOD_DOOR_FEE,
+  FOOD_LOW_FLOOR_DOOR_FEE,
+  FOOD_HIGH_FLOOR_DOOR_FEE,
+  FOOD_DORM_DOWNSTAIRS_DOOR_FEE,
   FOOD_PICKUP_POINTS,
   FOOD_DORM_PICKUP_MAP,
   isFoodBuilding9,
-  resolveFoodPickupLocation
+  resolveFoodPickupLocation,
+  foodRoomFloor,
+  getFoodDoorFee,
+  isSameBuildingPickupLocation
 }

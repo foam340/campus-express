@@ -234,11 +234,11 @@ createPage({
     const order = (this.allOrders || []).find(item => item.id === id)
     if (!order || order.status !== 'waiting') { wx.showToast({ title: '订单已被接走', icon: 'none' }); this.refresh(); return }
     if (order.blocked) { wx.showToast({ title: order.blockReason || '该订单暂不可接', icon: 'none' }); return }
-    const deadlineText = order.deliveryDeadline || order.deadline
+    const deadlineText = time.formatDeliveryDeadline(order)
     const incomeText = `\n本单收入 ¥${order.price.toFixed(2)}`
     const content = order.orderType === 'food'
-      ? `外卖代取\n取餐：${foodPickupDisplay(order)}\n送至${order.building}（宿舍门口）\n需在${deadlineText}前送达${incomeText}`
-      : `${order.pieces}件快递\n${order.isLarge ? '包含大件\n' : ''}送至${order.building}\n需在${deadlineText}前送达${incomeText}`
+      ? `外卖代取\n取餐：${foodPickupDisplay(order)}\n送至${order.building}（${order.noUpstairs ? '宿舍楼下' : '宿舍门口'}）\n${deadlineText}${incomeText}`
+      : `${order.pieces}件快递\n${order.isLarge ? '包含大件\n' : ''}送至${order.building}\n${deadlineText}${incomeText}`
     wx.showModal({
       title: '确认抢单？',
       content,

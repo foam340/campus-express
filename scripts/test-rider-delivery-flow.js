@@ -253,6 +253,7 @@ function client({ wechatDirectPay, status = 'accepted', orderType = 'express', u
     '../../../utils/private-file': { clearPrivateFileCache() {}, downloadPrivateFiles: async () => [] },
     '../../../config/constants': { ROUTES: {} },
     '../../../config/index': { wechatDirectPay },
+      '../../../utils/time': require('../utils/time'),
     '../../../utils/xorpay-cashier': require('../utils/xorpay-cashier'),
     '../../../utils/order-api': { UPLOAD_SCOPES: { delivery: 'delivery' }, openUploadSession: () => ({}), closeUploadSession() {}, updateRiderStatus(id, action, images) {
       calls.push({ id, action, images })

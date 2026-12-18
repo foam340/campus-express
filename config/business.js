@@ -3,7 +3,7 @@ const { APP_VERSION } = require('./constants')
 const DEFAULT_SETTINGS = {
   version: APP_VERSION,
   pricingVersion: 2026102001,
-  openTime: '08:00',
+  openTime: '07:30',
   closeTime: '23:00',
   cutoffHour: 20,
   campusPrice: 1,

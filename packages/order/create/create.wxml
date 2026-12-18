@@ -85,7 +85,7 @@
     <view wx:if="{{stations.length}}" class="sub-divider"></view>
     <view class="field-title no-top"><text>希望什么时候送达？</text></view>
     <view class="segment-grid three-column urgency-grid">
-      <view class="segment urgency-option {{urgency==='today'?'selected':''}}" data-value="today" hover-class="tap-soft" bindtap="selectUrgency"><view>今天</view><text>今天23:00前</text><text class="urgency-price">不加价</text></view>
+      <view class="segment urgency-option {{urgency==='today'?'selected':''}}" data-value="today" hover-class="tap-soft" bindtap="selectUrgency"><view>今天</view><text>{{todayDeadlineText}}</text><text class="urgency-price">不加价</text></view>
       <view class="segment urgency-option {{urgency==='soon'?'selected':''}}" data-value="soon" hover-class="tap-soft" bindtap="selectUrgency"><view>稍急</view><text>下单后4小时内</text><text class="urgency-price">整单 +¥{{soonOptionFeeText}}</text></view>
       <view class="segment urgency-option {{urgency==='urgent'?'urgent-selected':''}}" data-value="urgent" hover-class="tap-soft" bindtap="selectUrgency"><view>很急</view><text>下单后1小时内</text><text class="urgency-price">整单 +¥{{urgentOptionFeeText}}</text></view>
     </view>
